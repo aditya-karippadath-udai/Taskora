@@ -1,15 +1,24 @@
+import {useEffect} from 'react';
 import {Outlet} from 'react-router-dom';
 import {Sidebar} from '@/components/layout/Sidebar';
 import {TopBar} from '@/components/layout/TopBar';
 import {DetailsPanel} from '@/components/layout/DetailsPanel';
 import {GlobalSearchModal} from '@/components/navigation/GlobalSearchModal';
-import {QuickAddModal} from '@/components/navigation/QuickAddModal';
+import {QuickAddTask} from '@/features/tasks/components/QuickAddTask';
+import {TaskEditor} from '@/features/tasks/components/TaskEditor';
 import {AddProjectModal} from '@/components/navigation/AddProjectModal';
 import {HelpModal} from '@/components/navigation/HelpModal';
 import {useKeyboardShortcuts} from '@/hooks/useKeyboardShortcuts';
+import {useTaskStore} from '@/features/tasks/stores/taskStore';
 
 export function AppShell() {
   useKeyboardShortcuts();
+
+  const refreshAllViews = useTaskStore((state) => state.refreshAllViews);
+
+  useEffect(() => {
+    void refreshAllViews();
+  }, [refreshAllViews]);
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-surface-main text-content-main">
@@ -28,7 +37,8 @@ export function AppShell() {
       <DetailsPanel />
 
       <GlobalSearchModal />
-      <QuickAddModal />
+      <QuickAddTask />
+      <TaskEditor />
       <AddProjectModal />
       <HelpModal />
     </div>

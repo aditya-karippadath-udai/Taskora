@@ -1,35 +1,30 @@
-import {useMemo} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {
   CalendarDays,
   CalendarRange,
   CheckCircle2,
+  Circle,
   FolderKanban,
   Inbox,
-  LayoutDashboard,
   Layers,
+  LayoutDashboard,
   Settings,
   SlidersHorizontal,
   Star,
-  Tag,
 } from 'lucide-react';
 import {Dialog, DialogContent, DialogHeader, DialogTitle} from '@/components/ui/dialog';
 import {SearchInput} from '@/components/ui/search-input';
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {LoadingIndicator} from '@/components/ui/loading-indicator';
 import {Kbd} from '@/components/common/kbd';
 import {useSearchStore, type SearchCategory} from '@/stores/searchStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
-import {DEMO_PROJECTS, DEMO_TODAY_TASKS, DEMO_UPCOMING_TASKS} from '@/services/demoData';
-import type {SampleTask} from '@/types/sample';
-
-interface SearchResultEntry {
-  id: string;
-  category: Exclude<SearchCategory, 'all'>;
-  title: string;
-  subtitle: string;
-  meta: string;
-  action: () => void;
-}
+import {useTaskStore} from '@/features/tasks/stores/taskStore';
+import type {SearchTasksResponse, Task} from '@/features/tasks/types/task';
+import {formatDueDateLabel, PRIORITY_META} from '@/features/tasks/utils/taskValidation';
+import {DEMO_PROJECTS} from '@/services/demoData';
+import {cn} from '@/utils/cn';
 
 const CATEGORY_TABS: {id: SearchCategory; label: string}[] = [
   {id: 'all', label: 'All'},
@@ -39,6 +34,28 @@ const CATEGORY_TABS: {id: SearchCategory; label: string}[] = [
   {id: 'settings', label: 'Settings'},
 ];
 
+function highlightMatch(text: string, query: string) {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return text;
+  }
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(${escaped})`, 'ig');
+  const parts = text.split(regex);
+  return parts.map((part, idx) =>
+    part.toLowerCase() === trimmed.toLowerCase() ? (
+      <mark
+        key={`${part}-${idx}`}
+        className="rounded-xs bg-accent-primary-subtle px-0.5 text-accent-primary font-semibold"
+      >
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  );
+}
+
 export function GlobalSearchModal() {
   const navigate = useNavigate();
   const isOpen = useSearchStore((state) => state.isOpen);
@@ -47,103 +64,56 @@ export function GlobalSearchModal() {
   const closeSearch = useSearchStore((state) => state.closeSearch);
   const setQuery = useSearchStore((state) => state.setQuery);
   const setActiveCategory = useSearchStore((state) => state.setActiveCategory);
-  const openPanel = useDetailsPanelStore((state) => state.openPanel);
 
-  const allEntries = useMemo<SearchResultEntry[]>(() => {
-    const sampleTasks: SampleTask[] = [...DEMO_TODAY_TASKS, ...DEMO_UPCOMING_TASKS];
-    const uniqueLabels = Array.from(new Set(sampleTasks.flatMap((task) => task.labels)));
+  const openTaskPanel = useDetailsPanelStore((state) => state.openTaskPanel);
+  const searchTasks = useTaskStore((state) => state.searchTasks);
+  const loadSubtasks = useTaskStore((state) => state.loadSubtasks);
+  const loadTaskActivity = useTaskStore((state) => state.loadTaskActivity);
 
-    const taskEntries: SearchResultEntry[] = sampleTasks.map((task) => ({
-      id: `search-task-${task.id}`,
-      category: 'tasks',
-      title: task.title,
-      subtitle: `${task.project} · ${task.dueLabel}`,
-      meta: 'Sample Preview',
-      action: () => {
-        openPanel(task);
-        closeSearch();
-      },
-    }));
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [taskResults, setTaskResults] = useState<SearchTasksResponse>({todo: [], completed: []});
+  const [isSearching, setIsSearching] = useState(false);
 
-    const projectEntries: SearchResultEntry[] = DEMO_PROJECTS.map((project) => ({
-      id: `search-project-${project.id}`,
-      category: 'projects',
-      title: project.name,
-      subtitle: project.description,
-      meta: 'Sample Project',
-      action: () => {
-        navigate('/projects');
-        closeSearch();
-      },
-    }));
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query.trim());
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
-    const labelEntries: SearchResultEntry[] = uniqueLabels.map((label) => ({
-      id: `search-label-${label}`,
-      category: 'labels',
-      title: label,
-      subtitle: 'Filter and label foundation preview',
-      meta: 'Sample Label',
-      action: () => {
-        navigate('/filters');
-        closeSearch();
-      },
-    }));
+  useEffect(() => {
+    if (!isOpen || !debouncedQuery) {
+      setTaskResults({todo: [], completed: []});
+      setIsSearching(false);
+      return;
+    }
 
-    const settingsEntries: SearchResultEntry[] = [
-      {
-        id: 'search-settings-appearance',
-        category: 'settings',
-        title: 'Appearance & Theme',
-        subtitle: 'Dark mode, light mode, system theme detection, and sidebar layout',
-        meta: 'Settings',
-        action: () => {
-          navigate('/settings?tab=appearance');
-          closeSearch();
-        },
-      },
-      {
-        id: 'search-settings-data',
-        category: 'settings',
-        title: 'Data & Storage',
-        subtitle: 'SQLite database path and Tauri desktop health diagnostics',
-        meta: 'Settings',
-        action: () => {
-          navigate('/settings?tab=data');
-          closeSearch();
-        },
-      },
-      {
-        id: 'search-settings-about',
-        category: 'settings',
-        title: 'About Taskora',
-        subtitle: 'Application version, stack summary, and licensing',
-        meta: 'Settings',
-        action: () => {
-          navigate('/settings?tab=about');
-          closeSearch();
-        },
-      },
-    ];
+    let cancelled = false;
+    setIsSearching(true);
 
-    return [...taskEntries, ...projectEntries, ...labelEntries, ...settingsEntries];
-  }, [closeSearch, navigate, openPanel]);
+    void searchTasks(debouncedQuery)
+      .then((results) => {
+        if (!cancelled) {
+          setTaskResults(results);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsSearching(false);
+        }
+      });
 
-  const filteredEntries = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    return allEntries.filter((entry) => {
-      const categoryMatches = activeCategory === 'all' || entry.category === activeCategory;
-      if (!categoryMatches) {
-        return false;
-      }
-      if (!normalized) {
-        return true;
-      }
-      return (
-        entry.title.toLowerCase().includes(normalized) ||
-        entry.subtitle.toLowerCase().includes(normalized)
-      );
-    });
-  }, [activeCategory, allEntries, query]);
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedQuery, isOpen, searchTasks]);
+
+  const handleOpenTask = (task: Task) => {
+    openTaskPanel(task);
+    void loadSubtasks(task.id);
+    void loadTaskActivity(task.id);
+    closeSearch();
+  };
 
   const quickNavLinks = useMemo(
     () => [
@@ -152,14 +122,62 @@ export function GlobalSearchModal() {
       {label: 'Today', path: '/today', icon: CalendarDays},
       {label: 'Upcoming', path: '/upcoming', icon: CalendarRange},
       {label: 'Anytime', path: '/anytime', icon: Layers},
-      {label: 'Completed', path: '/completed', icon: CheckCircle2},
+      {label: 'Completed & Trash', path: '/completed', icon: CheckCircle2},
       {label: 'Projects', path: '/projects', icon: FolderKanban},
       {label: 'Favorites', path: '/favorites', icon: Star},
-      {label: 'Filters', path: '/filters', icon: SlidersHorizontal},
+      {label: 'Filters & Labels', path: '/filters', icon: SlidersHorizontal},
       {label: 'Settings', path: '/settings', icon: Settings},
     ],
     [],
   );
+
+  const settingsMatches = useMemo(() => {
+    const entries = [
+      {
+        id: 'settings-appearance',
+        title: 'Appearance & Theme',
+        subtitle: 'Dark mode, light mode, system theme detection, and sidebar layout',
+        path: '/settings?tab=appearance',
+      },
+      {
+        id: 'settings-data',
+        title: 'Data & Storage',
+        subtitle: 'SQLite database path and Tauri desktop health diagnostics',
+        path: '/settings?tab=data',
+      },
+      {
+        id: 'settings-about',
+        title: 'About Taskora',
+        subtitle: 'Application version, stack summary, and licensing',
+        path: '/settings?tab=about',
+      },
+    ];
+    if (!debouncedQuery) {
+      return entries;
+    }
+    const lower = debouncedQuery.toLowerCase();
+    return entries.filter(
+      (item) =>
+        item.title.toLowerCase().includes(lower) || item.subtitle.toLowerCase().includes(lower),
+    );
+  }, [debouncedQuery]);
+
+  const projectPreviewMatches = useMemo(() => {
+    if (!debouncedQuery) {
+      return DEMO_PROJECTS;
+    }
+    const lower = debouncedQuery.toLowerCase();
+    return DEMO_PROJECTS.filter(
+      (p) => p.name.toLowerCase().includes(lower) || p.description.toLowerCase().includes(lower),
+    );
+  }, [debouncedQuery]);
+
+  const hasTaskMatches = taskResults.todo.length > 0 || taskResults.completed.length > 0;
+  const showTasksSection = activeCategory === 'all' || activeCategory === 'tasks';
+  const showProjectsSection = activeCategory === 'projects';
+  const showLabelsSection = activeCategory === 'labels';
+  const showSettingsSection =
+    activeCategory === 'settings' || (activeCategory === 'all' && debouncedQuery.length > 0);
 
   return (
     <Dialog
@@ -181,7 +199,7 @@ export function GlobalSearchModal() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onClear={() => setQuery('')}
-            placeholder="Search navigation, settings, or sample preview entries..."
+            placeholder="Search task titles, descriptions, or jump to a view..."
             rightSlot={<Kbd>Esc</Kbd>}
           />
 
@@ -199,14 +217,12 @@ export function GlobalSearchModal() {
               </TabsList>
             </Tabs>
 
-            <span className="hidden text-xs text-content-muted whitespace-nowrap sm:inline">
-              SQLite full-text indexing arrives in Phase 2
-            </span>
+            {isSearching && <LoadingIndicator size="sm" label="Searching..." />}
           </div>
         </div>
 
         <div className="max-h-96 overflow-y-auto p-3 space-y-4">
-          {query.trim().length === 0 && activeCategory === 'all' && (
+          {!debouncedQuery && activeCategory === 'all' && (
             <div>
               <p className="px-2 pb-1.5 text-xs font-medium text-content-muted">Quick Navigation</p>
               <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">
@@ -231,62 +247,171 @@ export function GlobalSearchModal() {
             </div>
           )}
 
-          <div>
-            <p className="px-2 pb-1.5 text-xs font-medium text-content-muted">
-              {activeCategory === 'all'
-                ? 'Workspace & Sample Index'
-                : `${CATEGORY_TABS.find((t) => t.id === activeCategory)?.label ?? ''} Results`}
-            </p>
+          {/* Task Results (Real Database Search) */}
+          {showTasksSection && (
+            <div className="space-y-3">
+              {!debouncedQuery ? (
+                <div className="rounded-lg border border-dashed border-border-default px-4 py-6 text-center text-xs text-content-secondary">
+                  Type to search across all task titles and descriptions in your local database.
+                </div>
+              ) : !isSearching && !hasTaskMatches ? (
+                <div className="rounded-lg border border-dashed border-border-default px-4 py-6 text-center">
+                  <p className="text-sm font-medium text-content-main">No matching tasks</p>
+                  <p className="mt-1 text-xs text-content-secondary">
+                    No active or completed tasks matched &ldquo;{debouncedQuery}&rdquo;.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {taskResults.todo.length > 0 && (
+                    <div>
+                      <p className="px-2 pb-1.5 text-xs font-medium text-content-muted">
+                        Active Tasks ({taskResults.todo.length})
+                      </p>
+                      <div className="space-y-1">
+                        {taskResults.todo.map((task) => {
+                          const dueLabel = formatDueDateLabel(task.dueDate, task.dueTime);
+                          const prio = PRIORITY_META[task.priority];
+                          return (
+                            <button
+                              key={task.id}
+                              type="button"
+                              onClick={() => handleOpenTask(task)}
+                              className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer"
+                            >
+                              <div className="flex min-w-0 items-start gap-2.5">
+                                <Circle className="mt-0.5 h-4 w-4 shrink-0 text-content-muted" />
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-medium text-content-main">
+                                    {highlightMatch(task.title, debouncedQuery)}
+                                  </p>
+                                  {task.description && (
+                                    <p className="truncate text-xs text-content-secondary">
+                                      {highlightMatch(task.description, debouncedQuery)}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-2 text-xs">
+                                {dueLabel && (
+                                  <span className="font-mono text-content-muted tabular-nums">
+                                    {dueLabel}
+                                  </span>
+                                )}
+                                <span className={cn('font-mono font-semibold', prio.textClass)}>
+                                  {prio.shortLabel}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
-            {filteredEntries.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border-default px-4 py-8 text-center">
-                <p className="text-sm font-medium text-content-main">No matching entries</p>
-                <p className="mt-1 text-xs text-content-secondary">
-                  Try another search phrase or switch search categories. Full task search will query
-                  SQLite in Phase 2.
-                </p>
-              </div>
-            ) : (
+                  {taskResults.completed.length > 0 && (
+                    <div>
+                      <p className="px-2 pb-1.5 text-xs font-medium text-content-muted">
+                        Completed Tasks ({taskResults.completed.length})
+                      </p>
+                      <div className="space-y-1">
+                        {taskResults.completed.map((task) => (
+                          <button
+                            key={task.id}
+                            type="button"
+                            onClick={() => handleOpenTask(task)}
+                            className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer"
+                          >
+                            <div className="flex min-w-0 items-start gap-2.5">
+                              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-accent-secondary" />
+                              <div className="min-w-0">
+                                <p className="truncate text-sm text-content-muted line-through">
+                                  {highlightMatch(task.title, debouncedQuery)}
+                                </p>
+                                {task.description && (
+                                  <p className="truncate text-xs text-content-muted">
+                                    {highlightMatch(task.description, debouncedQuery)}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <span className="shrink-0 text-xs text-content-muted">Completed</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Projects Phase 3 Preview */}
+          {showProjectsSection && (
+            <div className="space-y-2">
+              <p className="px-2 text-xs text-content-muted">
+                Full project search will index SQLite projects in Phase 3. Preview entries:
+              </p>
+              {projectPreviewMatches.map((project) => (
+                <button
+                  key={project.id}
+                  type="button"
+                  onClick={() => {
+                    navigate('/projects');
+                    closeSearch();
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <FolderKanban className="h-4 w-4 shrink-0" style={{color: project.color}} />
+                    <span className="truncate text-sm text-content-main">{project.name}</span>
+                  </div>
+                  <span className="text-xs text-content-muted">Phase 3</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Labels Phase 3 Preview */}
+          {showLabelsSection && (
+            <div className="rounded-lg border border-dashed border-border-default px-4 py-6 text-center text-xs text-content-secondary">
+              Labels management and label search are scheduled for Phase 3.
+            </div>
+          )}
+
+          {/* Settings Matches */}
+          {showSettingsSection && settingsMatches.length > 0 && (
+            <div>
+              <p className="px-2 pb-1.5 text-xs font-medium text-content-muted">Settings</p>
               <div className="space-y-1">
-                {filteredEntries.map((entry) => (
+                {settingsMatches.map((entry) => (
                   <button
                     key={entry.id}
                     type="button"
-                    onClick={entry.action}
-                    className="flex w-full items-center justify-between gap-4 rounded-md px-3 py-2.5 text-left hover:bg-surface-hover transition-colors cursor-pointer"
+                    onClick={() => {
+                      navigate(entry.path);
+                      closeSearch();
+                    }}
+                    className="flex w-full items-center justify-between gap-4 rounded-md px-3 py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer"
                   >
                     <div className="flex min-w-0 items-start gap-2.5">
-                      {entry.category === 'labels' && (
-                        <Tag className="mt-0.5 h-4 w-4 text-content-muted shrink-0" />
-                      )}
-                      {entry.category === 'projects' && (
-                        <FolderKanban className="mt-0.5 h-4 w-4 text-accent-primary shrink-0" />
-                      )}
-                      {entry.category === 'settings' && (
-                        <Settings className="mt-0.5 h-4 w-4 text-content-secondary shrink-0" />
-                      )}
-                      {entry.category === 'tasks' && (
-                        <CheckCircle2 className="mt-0.5 h-4 w-4 text-content-muted shrink-0" />
-                      )}
+                      <Settings className="mt-0.5 h-4 w-4 shrink-0 text-content-secondary" />
                       <div className="min-w-0">
                         <p className="truncate text-sm font-medium text-content-main">
-                          {entry.title}
+                          {highlightMatch(entry.title, debouncedQuery)}
                         </p>
                         <p className="truncate text-xs text-content-secondary">{entry.subtitle}</p>
                       </div>
                     </div>
-                    <span className="shrink-0 text-xs text-content-muted whitespace-nowrap">
-                      {entry.meta}
-                    </span>
                   </button>
                 ))}
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-between border-t border-border-subtle bg-surface-secondary/60 px-4 py-2.5 text-xs text-content-muted">
-          <span>Phase 1 Search Foundation</span>
+          <span>Local Task Search</span>
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1">
               <Kbd>Ctrl</Kbd>+<Kbd>K</Kbd> Toggle

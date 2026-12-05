@@ -20,6 +20,27 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::health::health_check,
             commands::app_info::get_app_info,
+            commands::task_commands::create_task,
+            commands::task_commands::get_task,
+            commands::task_commands::get_all_tasks,
+            commands::task_commands::update_task,
+            commands::task_commands::delete_task,
+            commands::task_commands::restore_task,
+            commands::task_commands::permanently_delete_task,
+            commands::task_commands::complete_task,
+            commands::task_commands::reopen_task,
+            commands::task_commands::get_completed_tasks,
+            commands::task_commands::get_today_tasks,
+            commands::task_commands::get_inbox_tasks,
+            commands::task_commands::get_anytime_tasks,
+            commands::task_commands::get_deleted_tasks,
+            commands::task_commands::search_tasks,
+            commands::task_commands::duplicate_task,
+            commands::task_commands::create_subtask,
+            commands::task_commands::get_subtasks,
+            commands::task_commands::update_subtask,
+            commands::task_commands::reorder_tasks,
+            commands::task_commands::get_task_activity,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Taskora desktop application");

@@ -34,6 +34,7 @@ import {
 import {useSidebarStore} from '@/stores/sidebarStore';
 import {useUIStore} from '@/stores/uiStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
+import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {DEMO_FAVORITE_FILTERS, DEMO_PROJECTS, DEMO_TODAY_TASKS} from '@/services/demoData';
 
 interface SidebarNavEntry {
@@ -95,6 +96,20 @@ export function Sidebar() {
   const compactMode = useUIStore((state) => state.compactMode);
   const openDetailsPanel = useDetailsPanelStore((state) => state.openPanel);
 
+  const inboxCount = useTaskStore((state) => state.inboxTasks.length);
+  const todayCount = useTaskStore(
+    (state) => state.todayTasks.overdue.length + state.todayTasks.dueToday.length,
+  );
+  const anytimeCount = useTaskStore((state) => state.anytimeTasks.length);
+  const completedCount = useTaskStore((state) => state.completedTasks.length);
+
+  const navCounts: Record<string, number | undefined> = {
+    '/inbox': inboxCount,
+    '/today': todayCount,
+    '/anytime': anytimeCount,
+    '/completed': completedCount,
+  };
+
   const favoriteProjects = DEMO_PROJECTS.filter((project) => project.isFavorite);
 
   return (
@@ -148,7 +163,7 @@ export function Sidebar() {
         <CollapsedTooltip enabled={isCollapsed} label="Quick Add" shortcut="Ctrl+N">
           <button
             type="button"
-            onClick={openQuickAdd}
+            onClick={() => openQuickAdd(null)}
             className={cn(
               'flex w-full items-center rounded-lg bg-accent-primary text-accent-primary-foreground font-medium text-sm transition-colors duration-150 hover:bg-accent-primary-hover cursor-pointer whitespace-nowrap',
               isCollapsed ? 'h-9 justify-center px-0' : 'h-9 justify-between px-3',
@@ -199,9 +214,18 @@ export function Sidebar() {
                   />
                   {!isCollapsed && <span className="truncate">{item.label}</span>}
                 </span>
-                {!isCollapsed && item.shortcut && (
-                  <span className="font-mono text-[11px] text-content-muted opacity-0 transition-opacity group-hover:opacity-100">
-                    {item.shortcut}
+                {!isCollapsed && (
+                  <span className="flex items-center gap-2 shrink-0">
+                    {navCounts[item.path] !== undefined && navCounts[item.path]! > 0 && (
+                      <span className="font-mono text-xs text-content-muted tabular-nums">
+                        {navCounts[item.path]}
+                      </span>
+                    )}
+                    {item.shortcut && (
+                      <span className="font-mono text-[11px] text-content-muted opacity-0 transition-opacity group-hover:opacity-100">
+                        {item.shortcut}
+                      </span>
+                    )}
                   </span>
                 )}
               </NavLink>

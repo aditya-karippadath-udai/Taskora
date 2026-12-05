@@ -1,0 +1,965 @@
+use chrono::{Local, NaiveDate, NaiveTime, Utc};
+use rusqlite::Connection;
+use thiserror::Error;
+use uuid::Uuid;
+
+use crate::database::queries::task_queries;
+use crate::database::{DatabaseError, DatabaseState};
+use crate::models::{
+    CreateSubtaskInput, CreateTaskInput, ReorderTasksInput, SearchTasksResponse, Task,
+    TaskActivity, TaskStatus, TodayTasksResponse, UpdateSubtaskInput, UpdateTaskInput,
+};
+
+#[derive(Debug, Error)]
+pub enum TaskServiceError {
+    #[error("{0}")]
+    Validation(String),
+    #[error("{0}")]
+    NotFound(String),
+    #[error("A database error occurred while processing the task request.")]
+    Database,
+}
+
+impl From<DatabaseError> for TaskServiceError {
+    fn from(_: DatabaseError) -> Self {
+        TaskServiceError::Database
+    }
+}
+
+impl From<rusqlite::Error> for TaskServiceError {
+    fn from(_: rusqlite::Error) -> Self {
+        TaskServiceError::Database
+    }
+}
+
+fn utc_now_iso() -> String {
+    Utc::now().to_rfc3339()
+}
+
+fn local_today_ymd() -> String {
+    Local::now().format("%Y-%m-%d").to_string()
+}
+
+fn validate_title(raw: &str) -> Result<String, TaskServiceError> {
+    let trimmed = raw.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(TaskServiceError::Validation(
+            "Task title cannot be empty.".to_string(),
+        ));
+    }
+    if trimmed.chars().count() > 500 {
+        return Err(TaskServiceError::Validation(
+            "Task title cannot exceed 500 characters.".to_string(),
+        ));
+    }
+    Ok(trimmed)
+}
+
+fn normalize_optional_text(raw: Option<String>) -> Option<String> {
+    raw.and_then(|value| {
+        let trimmed = value.trim().to_string();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        }
+    })
+}
+
+fn validate_priority(priority: i32) -> Result<i32, TaskServiceError> {
+    if !(1..=4).contains(&priority) {
+        return Err(TaskServiceError::Validation(
+            "Priority must be between 1 (Urgent) and 4 (Low).".to_string(),
+        ));
+    }
+    Ok(priority)
+}
+
+fn validate_date_opt(raw: Option<String>, field_name: &str) -> Result<Option<String>, TaskServiceError> {
+    match normalize_optional_text(raw) {
+        None => Ok(None),
+        Some(value) => {
+            NaiveDate::parse_from_str(&value, "%Y-%m-%d").map_err(|_| {
+                TaskServiceError::Validation(format!(
+                    "{field_name} must be a valid YYYY-MM-DD calendar date."
+                ))
+            })?;
+            Ok(Some(value))
+        }
+    }
+}
+
+fn validate_time_opt(raw: Option<String>) -> Result<Option<String>, TaskServiceError> {
+    match normalize_optional_text(raw) {
+        None => Ok(None),
+        Some(value) => {
+            NaiveTime::parse_from_str(&value, "%H:%M").map_err(|_| {
+                TaskServiceError::Validation(
+                    "Due time must be a valid 24-hour HH:MM time.".to_string(),
+                )
+            })?;
+            Ok(Some(value))
+        }
+    }
+}
+
+fn validate_duration_opt(duration: Option<i32>) -> Result<Option<i32>, TaskServiceError> {
+    match duration {
+        None => Ok(None),
+        Some(minutes) if minutes <= 0 || minutes > 10_080 => Err(TaskServiceError::Validation(
+            "Estimated duration must be between 1 and 10,080 minutes.".to_string(),
+        )),
+        Some(minutes) => Ok(Some(minutes)),
+    }
+}
+
+fn record_activity(
+    conn: &Connection,
+    task_id: &str,
+    event_type: &str,
+    description: impl Into<String>,
+    timestamp: &str,
+) -> Result<(), TaskServiceError> {
+    let entry = TaskActivity {
+        id: Uuid::new_v4().to_string(),
+        task_id: task_id.to_string(),
+        event_type: event_type.to_string(),
+        event_description: description.into(),
+        timestamp: timestamp.to_string(),
+    };
+    task_queries::insert_activity(conn, &entry)?;
+    Ok(())
+}
+
+fn validate_parent_relationship(
+    conn: &Connection,
+    task_id: Option<&str>,
+    parent_id: &str,
+) -> Result<(), TaskServiceError> {
+    if let Some(id) = task_id {
+        if id == parent_id {
+            return Err(TaskServiceError::Validation(
+                "A task cannot be its own parent.".to_string(),
+            ));
+        }
+    }
+
+    let parent = task_queries::select_task_by_id(conn, parent_id)?
+        .ok_or_else(|| TaskServiceError::NotFound("Parent task not found.".to_string()))?;
+
+    if parent.deleted_at.is_some() {
+        return Err(TaskServiceError::Validation(
+            "Cannot attach a subtask to a deleted parent task.".to_string(),
+        ));
+    }
+
+    let ancestors = task_queries::select_ancestor_depth(conn, parent_id)?;
+    if let Some(id) = task_id {
+        if ancestors.iter().any(|ancestor_id| ancestor_id == id) {
+            return Err(TaskServiceError::Validation(
+                "Circular parent relationship detected.".to_string(),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+pub fn create_task(
+    db: &DatabaseState,
+    input: CreateTaskInput,
+) -> Result<Task, TaskServiceError> {
+    let title = validate_title(&input.title)?;
+    let description = normalize_optional_text(input.description);
+    let priority = validate_priority(input.priority.unwrap_or(4))?;
+    let due_date = validate_date_opt(input.due_date, "Due date")?;
+    let due_time = validate_time_opt(input.due_time)?;
+    let deadline = validate_date_opt(input.deadline, "Deadline")?;
+    let estimated_duration = validate_duration_opt(input.estimated_duration)?;
+    let parent_task_id = normalize_optional_text(input.parent_task_id);
+
+    db.with_connection(|conn| {
+        if let Some(ref pid) = parent_task_id {
+            validate_parent_relationship(conn, None, pid)?;
+        }
+
+        let tx = conn.transaction()?;
+        let now = utc_now_iso();
+        let position = task_queries::next_position(&tx, parent_task_id.as_deref())?;
+        let task_id = Uuid::new_v4().to_string();
+
+        let task = Task {
+            id: task_id.clone(),
+            title: title.clone(),
+            description,
+            priority,
+            status: TaskStatus::Todo,
+            due_date,
+            due_time,
+            deadline,
+            estimated_duration,
+            actual_duration: 0,
+            parent_task_id,
+            project_id: normalize_optional_text(input.project_id),
+            section_id: normalize_optional_text(input.section_id),
+            position,
+            is_favorite: input.is_favorite.unwrap_or(false),
+            is_archived: false,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+            completed_at: None,
+            deleted_at: None,
+            subtask_count: 0,
+            completed_subtask_count: 0,
+        };
+
+        task_queries::insert_task(&tx, &task)?;
+        record_activity(
+            &tx,
+            &task.id,
+            "created",
+            format!("Created task \"{}\"", task.title),
+            &now,
+        )?;
+
+        if let Some(subtitles) = input.subtasks {
+            for (idx, raw_sub) in subtitles.into_iter().enumerate() {
+                let sub_title = raw_sub.trim().to_string();
+                if sub_title.is_empty() {
+                    continue;
+                }
+                let sub = Task {
+                    id: Uuid::new_v4().to_string(),
+                    title: sub_title.clone(),
+                    description: None,
+                    priority: 4,
+                    status: TaskStatus::Todo,
+                    due_date: None,
+                    due_time: None,
+                    deadline: None,
+                    estimated_duration: None,
+                    actual_duration: 0,
+                    parent_task_id: Some(task.id.clone()),
+                    project_id: task.project_id.clone(),
+                    section_id: task.section_id.clone(),
+                    position: idx as i32,
+                    is_favorite: false,
+                    is_archived: false,
+                    created_at: now.clone(),
+                    updated_at: now.clone(),
+                    completed_at: None,
+                    deleted_at: None,
+                    subtask_count: 0,
+                    completed_subtask_count: 0,
+                };
+                task_queries::insert_task(&tx, &sub)?;
+                record_activity(
+                    &tx,
+                    &sub.id,
+                    "created",
+                    format!("Created subtask \"{}\"", sub.title),
+                    &now,
+                )?;
+            }
+        }
+
+        let persisted = task_queries::select_task_by_id(&tx, &task_id)?
+            .ok_or(TaskServiceError::Database)?;
+        tx.commit()?;
+        Ok(persisted)
+    })
+}
+
+pub fn get_task(db: &DatabaseState, id: &str) -> Result<Task, TaskServiceError> {
+    db.with_connection(|conn| {
+        task_queries::select_task_by_id(conn, id)?
+            .ok_or_else(|| TaskServiceError::NotFound("Task not found.".to_string()))
+    })
+}
+
+pub fn get_all_tasks(db: &DatabaseState) -> Result<Vec<Task>, TaskServiceError> {
+    db.with_connection(|conn| Ok(task_queries::select_all_tasks(conn)?))
+}
+
+pub fn get_inbox_tasks(db: &DatabaseState) -> Result<Vec<Task>, TaskServiceError> {
+    db.with_connection(|conn| Ok(task_queries::select_inbox_tasks(conn)?))
+}
+
+pub fn get_today_tasks(
+    db: &DatabaseState,
+    today_override: Option<&str>,
+) -> Result<TodayTasksResponse, TaskServiceError> {
+    let today = match today_override {
+        Some(date) => {
+            validate_date_opt(Some(date.to_string()), "Date")?.unwrap_or_else(local_today_ymd)
+        }
+        None => local_today_ymd(),
+    };
+
+    db.with_connection(|conn| {
+        let overdue = task_queries::select_overdue_tasks(conn, &today)?;
+        let due_today = task_queries::select_due_today_tasks(conn, &today)?;
+        let completed_today = task_queries::select_completed_today_tasks(conn, &today)?;
+        Ok(TodayTasksResponse {
+            overdue,
+            due_today,
+            completed_today,
+        })
+    })
+}
+
+pub fn get_anytime_tasks(db: &DatabaseState) -> Result<Vec<Task>, TaskServiceError> {
+    db.with_connection(|conn| Ok(task_queries::select_anytime_tasks(conn)?))
+}
+
+pub fn get_completed_tasks(db: &DatabaseState) -> Result<Vec<Task>, TaskServiceError> {
+    db.with_connection(|conn| Ok(task_queries::select_completed_tasks(conn)?))
+}
+
+pub fn get_deleted_tasks(db: &DatabaseState) -> Result<Vec<Task>, TaskServiceError> {
+    db.with_connection(|conn| Ok(task_queries::select_deleted_tasks(conn)?))
+}
+
+pub fn update_task(
+    db: &DatabaseState,
+    input: UpdateTaskInput,
+) -> Result<Task, TaskServiceError> {
+    db.with_connection(|conn| {
+        let mut existing = task_queries::select_task_by_id(conn, &input.id)?
+            .ok_or_else(|| TaskServiceError::NotFound("Task not found.".to_string()))?;
+
+        let prev_priority = existing.priority;
+        let prev_due_date = existing.due_date.clone();
+        let prev_title = existing.title.clone();
+
+        if let Some(title_raw) = input.title {
+            existing.title = validate_title(&title_raw)?;
+        }
+        if let Some(desc_opt) = input.description {
+            existing.description = normalize_optional_text(desc_opt);
+        }
+        if let Some(priority) = input.priority {
+            existing.priority = validate_priority(priority)?;
+        }
+        if let Some(due_date_opt) = input.due_date {
+            existing.due_date = validate_date_opt(due_date_opt, "Due date")?;
+        }
+        if let Some(due_time_opt) = input.due_time {
+            existing.due_time = validate_time_opt(due_time_opt)?;
+        }
+        if let Some(deadline_opt) = input.deadline {
+            existing.deadline = validate_date_opt(deadline_opt, "Deadline")?;
+        }
+        if let Some(duration_opt) = input.estimated_duration {
+            existing.estimated_duration = validate_duration_opt(duration_opt)?;
+        }
+        if let Some(is_favorite) = input.is_favorite {
+            existing.is_favorite = is_favorite;
+        }
+        if let Some(parent_opt) = input.parent_task_id {
+            let normalized = normalize_optional_text(parent_opt);
+            if let Some(ref pid) = normalized {
+                validate_parent_relationship(conn, Some(&existing.id), pid)?;
+            }
+            existing.parent_task_id = normalized;
+        }
+        if let Some(project_opt) = input.project_id {
+            existing.project_id = normalize_optional_text(project_opt);
+        }
+        if let Some(section_opt) = input.section_id {
+            existing.section_id = normalize_optional_text(section_opt);
+        }
+
+        let now = utc_now_iso();
+        existing.updated_at = now.clone();
+
+        let tx = conn.transaction()?;
+        task_queries::update_task_record(&tx, &existing)?;
+
+        if existing.priority != prev_priority {
+            record_activity(
+                &tx,
+                &existing.id,
+                "priority_changed",
+                format!("Changed priority from P{} to P{}", prev_priority, existing.priority),
+                &now,
+            )?;
+        }
+        if existing.due_date != prev_due_date {
+            let label = existing
+                .due_date
+                .clone()
+                .unwrap_or_else(|| "None".to_string());
+            record_activity(
+                &tx,
+                &existing.id,
+                "due_date_changed",
+                format!("Updated due date to {}", label),
+                &now,
+            )?;
+        }
+        if existing.title != prev_title
+            || (existing.priority == prev_priority && existing.due_date == prev_due_date)
+        {
+            record_activity(&tx, &existing.id, "updated", "Updated task details", &now)?;
+        }
+
+        let updated = task_queries::select_task_by_id(&tx, &existing.id)?
+            .ok_or(TaskServiceError::Database)?;
+        tx.commit()?;
+        Ok(updated)
+    })
+}
+
+pub fn complete_task(db: &DatabaseState, id: &str) -> Result<Task, TaskServiceError> {
+    db.with_connection(|conn| {
+        let mut task = task_queries::select_task_by_id(conn, id)?
+            .ok_or_else(|| TaskServiceError::NotFound("Task not found.".to_string()))?;
+
+        if task.deleted_at.is_some() {
+            return Err(TaskServiceError::Validation(
+                "Cannot complete a deleted task. Restore it first.".to_string(),
+            ));
+        }
+
+        let now = utc_now_iso();
+        task.status = TaskStatus::Completed;
+        task.completed_at = Some(now.clone());
+        task.updated_at = now.clone();
+
+        let tx = conn.transaction()?;
+        task_queries::update_task_record(&tx, &task)?;
+        record_activity(
+            &tx,
+            &task.id,
+            "completed",
+            format!("Completed \"{}\"", task.title),
+            &now,
+        )?;
+        let updated = task_queries::select_task_by_id(&tx, &task.id)?
+            .ok_or(TaskServiceError::Database)?;
+        tx.commit()?;
+        Ok(updated)
+    })
+}
+
+pub fn reopen_task(db: &DatabaseState, id: &str) -> Result<Task, TaskServiceError> {
+    db.with_connection(|conn| {
+        let mut task = task_queries::select_task_by_id(conn, id)?
+            .ok_or_else(|| TaskServiceError::NotFound("Task not found.".to_string()))?;
+
+        let now = utc_now_iso();
+        task.status = TaskStatus::Todo;
+        task.completed_at = None;
+        task.updated_at = now.clone();
+
+        let tx = conn.transaction()?;
+        task_queries::update_task_record(&tx, &task)?;
+        record_activity(
+            &tx,
+            &task.id,
+            "reopened",
+            format!("Reopened \"{}\"", task.title),
+            &now,
+        )?;
+        let updated = task_queries::select_task_by_id(&tx, &task.id)?
+            .ok_or(TaskServiceError::Database)?;
+        tx.commit()?;
+        Ok(updated)
+    })
+}
+
+pub fn delete_task(db: &DatabaseState, id: &str) -> Result<(), TaskServiceError> {
+    db.with_connection(|conn| {
+        let task = task_queries::select_task_by_id(conn, id)?
+            .ok_or_else(|| TaskServiceError::NotFound("Task not found.".to_string()))?;
+
+        let mut ids_to_delete = vec![task.id.clone()];
+        let descendants = task_queries::select_descendant_ids(conn, &task.id)?;
+        ids_to_delete.extend(descendants);
+
+        let now = utc_now_iso();
+        let tx = conn.transaction()?;
+        task_queries::soft_delete_tree(&tx, &ids_to_delete, &now)?;
+        record_activity(
+            &tx,
+            &task.id,
+            "deleted",
+            format!("Moved \"{}\" to Trash", task.title),
+            &now,
+        )?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+pub fn restore_task(db: &DatabaseState, id: &str) -> Result<Task, TaskServiceError> {
+    db.with_connection(|conn| {
+        let task = task_queries::select_task_by_id(conn, id)?
+            .ok_or_else(|| TaskServiceError::NotFound("Task not found.".to_string()))?;
+
+        // If parent is still deleted, detach or prevent? Restoring parent+descendants preserves relationships.
+        if let Some(ref pid) = task.parent_task_id {
+            if let Some(parent) = task_queries::select_task_by_id(conn, pid)? {
+                if parent.deleted_at.is_some() {
+                    return Err(TaskServiceError::Validation(
+                        "Restore the parent task to restore this subtask.".to_string(),
+                    ));
+                }
+            }
+        }
+
+        let mut ids_to_restore = vec![task.id.clone()];
+        let descendants = task_queries::select_descendant_ids(conn, &task.id)?;
+        ids_to_restore.extend(descendants);
+
+        let now = utc_now_iso();
+        let tx = conn.transaction()?;
+        task_queries::restore_tree(&tx, &ids_to_restore, &now)?;
+        record_activity(
+            &tx,
+            &task.id,
+            "restored",
+            format!("Restored \"{}\" from Trash", task.title),
+            &now,
+        )?;
+        let restored = task_queries::select_task_by_id(&tx, &task.id)?
+            .ok_or(TaskServiceError::Database)?;
+        tx.commit()?;
+        Ok(restored)
+    })
+}
+
+pub fn permanently_delete_task(db: &DatabaseState, id: &str) -> Result<(), TaskServiceError> {
+    db.with_connection(|conn| {
+        let tx = conn.transaction()?;
+        let affected = task_queries::permanently_delete_by_id(&tx, id)?;
+        if affected == 0 {
+            return Err(TaskServiceError::NotFound("Task not found.".to_string()));
+        }
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+pub fn create_subtask(
+    db: &DatabaseState,
+    input: CreateSubtaskInput,
+) -> Result<Task, TaskServiceError> {
+    create_task(
+        db,
+        CreateTaskInput {
+            title: input.title,
+            description: input.description,
+            priority: input.priority,
+            due_date: input.due_date,
+            due_time: input.due_time,
+            deadline: None,
+            estimated_duration: None,
+            is_favorite: Some(false),
+            parent_task_id: Some(input.parent_task_id),
+            project_id: None,
+            section_id: None,
+            subtasks: None,
+        },
+    )
+}
+
+pub fn get_subtasks(db: &DatabaseState, parent_task_id: &str) -> Result<Vec<Task>, TaskServiceError> {
+    db.with_connection(|conn| Ok(task_queries::select_subtasks(conn, parent_task_id)?))
+}
+
+pub fn update_subtask(
+    db: &DatabaseState,
+    input: UpdateSubtaskInput,
+) -> Result<Task, TaskServiceError> {
+    update_task(
+        db,
+        UpdateTaskInput {
+            id: input.id,
+            title: input.title,
+            description: input.description,
+            priority: input.priority,
+            due_date: input.due_date,
+            due_time: input.due_time,
+            deadline: None,
+            estimated_duration: None,
+            is_favorite: input.is_favorite,
+            parent_task_id: None,
+            project_id: None,
+            section_id: None,
+        },
+    )
+}
+
+pub fn reorder_tasks(db: &DatabaseState, input: ReorderTasksInput) -> Result<(), TaskServiceError> {
+    db.with_connection(|conn| {
+        let now = utc_now_iso();
+        let tx = conn.transaction()?;
+        task_queries::update_positions(&tx, &input.task_ids, input.parent_task_id.as_deref(), &now)?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+pub fn search_tasks(db: &DatabaseState, query: &str) -> Result<SearchTasksResponse, TaskServiceError> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(SearchTasksResponse {
+            todo: Vec::new(),
+            completed: Vec::new(),
+        });
+    }
+
+    db.with_connection(|conn| {
+        let all = task_queries::search_tasks(conn, trimmed)?;
+        let mut todo = Vec::new();
+        let mut completed = Vec::new();
+        for task in all {
+            match task.status {
+                TaskStatus::Todo => todo.push(task),
+                TaskStatus::Completed => completed.push(task),
+            }
+        }
+        Ok(SearchTasksResponse {todo, completed})
+    })
+}
+
+fn clone_task_recursive(
+    conn: &Connection,
+    source_id: &str,
+    new_parent_id: Option<String>,
+    now: &str,
+    is_root: bool,
+) -> Result<String, TaskServiceError> {
+    let source = task_queries::select_task_by_id(conn, source_id)?
+        .ok_or_else(|| TaskServiceError::NotFound("Task to duplicate not found.".to_string()))?;
+
+    let new_id = Uuid::new_v4().to_string();
+    let new_title = if is_root {
+        format!("{} (Copy)", source.title)
+    } else {
+        source.title.clone()
+    };
+
+    let position = if is_root {
+        task_queries::next_position(conn, new_parent_id.as_deref())?
+    } else {
+        source.position
+    };
+
+    let cloned = Task {
+        id: new_id.clone(),
+        title: new_title.clone(),
+        description: source.description.clone(),
+        priority: source.priority,
+        status: TaskStatus::Todo,
+        due_date: source.due_date.clone(),
+        due_time: source.due_time.clone(),
+        deadline: source.deadline.clone(),
+        estimated_duration: source.estimated_duration,
+        actual_duration: 0,
+        parent_task_id: new_parent_id,
+        project_id: source.project_id.clone(),
+        section_id: source.section_id.clone(),
+        position,
+        is_favorite: source.is_favorite,
+        is_archived: false,
+        created_at: now.to_string(),
+        updated_at: now.to_string(),
+        completed_at: None,
+        deleted_at: None,
+        subtask_count: 0,
+        completed_subtask_count: 0,
+    };
+
+    task_queries::insert_task(conn, &cloned)?;
+
+    let children = task_queries::select_subtasks(conn, source_id)?;
+    for child in children {
+        clone_task_recursive(conn, &child.id, Some(new_id.clone()), now, false)?;
+    }
+
+    Ok(new_id)
+}
+
+pub fn duplicate_task(db: &DatabaseState, id: &str) -> Result<Task, TaskServiceError> {
+    db.with_connection(|conn| {
+        let source = task_queries::select_task_by_id(conn, id)?
+            .ok_or_else(|| TaskServiceError::NotFound("Task not found.".to_string()))?;
+
+        let now = utc_now_iso();
+        let tx = conn.transaction()?;
+        let new_id = clone_task_recursive(&tx, &source.id, source.parent_task_id.clone(), &now, true)?;
+        record_activity(
+            &tx,
+            &new_id,
+            "created",
+            format!("Duplicated from \"{}\"", source.title),
+            &now,
+        )?;
+        let duplicated = task_queries::select_task_by_id(&tx, &new_id)?
+            .ok_or(TaskServiceError::Database)?;
+        tx.commit()?;
+        Ok(duplicated)
+    })
+}
+
+pub fn get_task_activity(
+    db: &DatabaseState,
+    task_id: &str,
+) -> Result<Vec<TaskActivity>, TaskServiceError> {
+    db.with_connection(|conn| Ok(task_queries::select_task_activity(conn, task_id)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_input(title: &str) -> CreateTaskInput {
+        CreateTaskInput {
+            title: title.to_string(),
+            description: None,
+            priority: None,
+            due_date: None,
+            due_time: None,
+            deadline: None,
+            estimated_duration: None,
+            is_favorite: None,
+            parent_task_id: None,
+            project_id: None,
+            section_id: None,
+            subtasks: None,
+        }
+    }
+
+    #[test]
+    fn test_crud_soft_delete_restore_and_permanent_delete() {
+        let db = DatabaseState::initialize_in_memory().expect("db init");
+
+        let created = create_task(&db, make_input("  Write Phase 2 Specs  ")).expect("create");
+        assert_eq!(created.title, "Write Phase 2 Specs");
+        assert_eq!(created.priority, 4);
+        assert_eq!(created.status, TaskStatus::Todo);
+
+        let fetched = get_task(&db, &created.id).expect("read");
+        assert_eq!(fetched.id, created.id);
+
+        let updated = update_task(
+            &db,
+            UpdateTaskInput {
+                id: created.id.clone(),
+                title: Some("Write SQLite Specs".to_string()),
+                description: Some(Some("Detailed description".to_string())),
+                priority: Some(1),
+                due_date: Some(Some("2026-12-05".to_string())),
+                due_time: None,
+                deadline: None,
+                estimated_duration: Some(Some(45)),
+                is_favorite: Some(true),
+                parent_task_id: None,
+                project_id: None,
+                section_id: None,
+            },
+        )
+        .expect("update");
+        assert_eq!(updated.title, "Write SQLite Specs");
+        assert_eq!(updated.priority, 1);
+        assert!(updated.is_favorite);
+
+        delete_task(&db, &created.id).expect("soft delete");
+        assert!(get_all_tasks(&db).expect("all").is_empty());
+        assert_eq!(get_deleted_tasks(&db).expect("trash").len(), 1);
+
+        let restored = restore_task(&db, &created.id).expect("restore");
+        assert!(restored.deleted_at.is_none());
+        assert_eq!(get_all_tasks(&db).expect("all").len(), 1);
+
+        permanently_delete_task(&db, &created.id).expect("perm delete");
+        assert!(get_task(&db, &created.id).is_err());
+    }
+
+    #[test]
+    fn test_validation_and_priority_rules() {
+        let db = DatabaseState::initialize_in_memory().expect("db init");
+
+        assert!(create_task(&db, make_input("   ")).is_err());
+
+        let mut bad_priority = make_input("Bad Priority");
+        bad_priority.priority = Some(9);
+        assert!(create_task(&db, bad_priority).is_err());
+
+        let mut bad_date = make_input("Bad Date");
+        bad_date.due_date = Some("2026-99-99".to_string());
+        assert!(create_task(&db, bad_date).is_err());
+
+        let mut bad_duration = make_input("Bad Duration");
+        bad_duration.estimated_duration = Some(-10);
+        assert!(create_task(&db, bad_duration).is_err());
+    }
+
+    #[test]
+    fn test_completion_and_reopen_timestamps() {
+        let db = DatabaseState::initialize_in_memory().expect("db init");
+        let task = create_task(&db, make_input("Finish review")).expect("create");
+
+        let done = complete_task(&db, &task.id).expect("complete");
+        assert_eq!(done.status, TaskStatus::Completed);
+        assert!(done.completed_at.is_some());
+
+        let reopened = reopen_task(&db, &task.id).expect("reopen");
+        assert_eq!(reopened.status, TaskStatus::Todo);
+        assert!(reopened.completed_at.is_none());
+    }
+
+    #[test]
+    fn test_nested_subtasks_and_circular_prevention() {
+        let db = DatabaseState::initialize_in_memory().expect("db init");
+        let root = create_task(&db, make_input("Root Task")).expect("root");
+        let lvl1 = create_subtask(
+            &db,
+            CreateSubtaskInput {
+                parent_task_id: root.id.clone(),
+                title: "Level 1".to_string(),
+                description: None,
+                priority: Some(2),
+                due_date: None,
+                due_time: None,
+            },
+        )
+        .expect("lvl1");
+        let lvl2 = create_subtask(
+            &db,
+            CreateSubtaskInput {
+                parent_task_id: lvl1.id.clone(),
+                title: "Level 2".to_string(),
+                description: None,
+                priority: None,
+                due_date: None,
+                due_time: None,
+            },
+        )
+        .expect("lvl2");
+        let lvl3 = create_subtask(
+            &db,
+            CreateSubtaskInput {
+                parent_task_id: lvl2.id.clone(),
+                title: "Level 3".to_string(),
+                description: None,
+                priority: None,
+                due_date: None,
+                due_time: None,
+            },
+        )
+        .expect("lvl3");
+
+        // Self parent prevention
+        let self_parent = update_task(
+            &db,
+            UpdateTaskInput {
+                id: root.id.clone(),
+                title: None,
+                description: None,
+                priority: None,
+                due_date: None,
+                due_time: None,
+                deadline: None,
+                estimated_duration: None,
+                is_favorite: None,
+                parent_task_id: Some(Some(root.id.clone())),
+                project_id: None,
+                section_id: None,
+            },
+        );
+        assert!(self_parent.is_err());
+
+        // Circular parent prevention (making root a child of lvl3)
+        let circular = update_task(
+            &db,
+            UpdateTaskInput {
+                id: root.id.clone(),
+                title: None,
+                description: None,
+                priority: None,
+                due_date: None,
+                due_time: None,
+                deadline: None,
+                estimated_duration: None,
+                is_favorite: None,
+                parent_task_id: Some(Some(lvl3.id.clone())),
+                project_id: None,
+                section_id: None,
+            },
+        );
+        assert!(circular.is_err());
+
+        // Cascade soft delete and restore preserves parent-child tree
+        delete_task(&db, &root.id).expect("delete root");
+        assert!(get_subtasks(&db, &root.id).expect("subs").is_empty());
+
+        restore_task(&db, &root.id).expect("restore root");
+        assert_eq!(get_subtasks(&db, &root.id).expect("subs").len(), 1);
+        assert_eq!(get_subtasks(&db, &lvl2.id).expect("lvl3").len(), 1);
+    }
+
+    #[test]
+    fn test_scheduling_and_search_and_duplication() {
+        let db = DatabaseState::initialize_in_memory().expect("db init");
+
+        let mut overdue = make_input("Overdue task");
+        overdue.due_date = Some("2026-12-01".to_string());
+        let overdue_t = create_task(&db, overdue).expect("overdue");
+
+        let mut due_today = make_input("Today task");
+        due_today.due_date = Some("2026-12-05".to_string());
+        due_today.subtasks = Some(vec!["Step A".to_string(), "Step B".to_string()]);
+        let today_t = create_task(&db, due_today).expect("today");
+
+        let anytime_t = create_task(&db, make_input("Anytime task")).expect("anytime");
+        assert_eq!(get_anytime_tasks(&db).expect("anytime").len(), 1);
+
+        let today_res = get_today_tasks(&db, Some("2026-12-05")).expect("today query");
+        assert_eq!(today_res.overdue.len(), 1);
+        assert_eq!(today_res.overdue[0].id, overdue_t.id);
+        assert_eq!(today_res.due_today.len(), 1);
+        assert_eq!(today_res.due_today[0].id, today_t.id);
+
+        let search = search_tasks(&db, "anytime").expect("search");
+        assert_eq!(search.todo.len(), 1);
+        assert_eq!(search.todo[0].id, anytime_t.id);
+
+        complete_task(&db, &today_t.id).expect("complete today");
+        let dup = duplicate_task(&db, &today_t.id).expect("duplicate");
+        assert_ne!(dup.id, today_t.id);
+        assert_eq!(dup.status, TaskStatus::Todo);
+        assert!(dup.completed_at.is_none());
+        assert_eq!(dup.subtask_count, 2);
+
+        let activity = get_task_activity(&db, &today_t.id).expect("activity");
+        assert!(activity.len() >= 2);
+    }
+
+    #[test]
+    fn test_sqlite_file_persistence_across_restart() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let temp_path = std::env::temp_dir().join(format!("taskora_phase2_test_{nanos}.db"));
+
+        let created_id = {
+            let db = DatabaseState::initialize(&temp_path).expect("open db 1");
+            let task = create_task(&db, make_input("Persistent task")).expect("create");
+            task.id
+        };
+
+        {
+            let db_reopened = DatabaseState::initialize(&temp_path).expect("open db 2");
+            let fetched = get_task(&db_reopened, &created_id).expect("read after restart");
+            assert_eq!(fetched.title, "Persistent task");
+        }
+
+        let _ = std::fs::remove_file(&temp_path);
+    }
+}

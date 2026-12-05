@@ -1,0 +1,348 @@
+import {useState} from 'react';
+import {Plus, Star, Trash2} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {Switch} from '@/components/ui/switch';
+import {IconButton} from '@/components/ui/icon-button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import type {
+  CreateTaskInput,
+  Task,
+  TaskPriority,
+  UpdateTaskInput,
+} from '@/features/tasks/types/task';
+import {
+  validateDateString,
+  validateDuration,
+  validateTaskTitle,
+  validateTimeString,
+} from '@/features/tasks/utils/taskValidation';
+import {SubtaskList} from '@/features/tasks/components/SubtaskList';
+
+export interface TaskFormProps {
+  initialTask?: Task | null;
+  defaultDueDate?: string | null;
+  onSaveCreate: (input: CreateTaskInput) => Promise<void>;
+  onSaveUpdate: (input: UpdateTaskInput) => Promise<void>;
+  onCancel: () => void;
+}
+
+export function TaskForm({
+  initialTask,
+  defaultDueDate = null,
+  onSaveCreate,
+  onSaveUpdate,
+  onCancel,
+}: TaskFormProps) {
+  const isEditing = Boolean(initialTask);
+
+  const [title, setTitle] = useState(initialTask?.title ?? '');
+  const [description, setDescription] = useState(initialTask?.description ?? '');
+  const [priority, setPriority] = useState<TaskPriority>(initialTask?.priority ?? 4);
+  const [dueDate, setDueDate] = useState(initialTask?.dueDate ?? defaultDueDate ?? '');
+  const [dueTime, setDueTime] = useState(initialTask?.dueTime ?? '');
+  const [deadline, setDeadline] = useState(initialTask?.deadline ?? '');
+  const [estimatedDuration, setEstimatedDuration] = useState(
+    initialTask?.estimatedDuration ? String(initialTask.estimatedDuration) : '',
+  );
+  const [isFavorite, setIsFavorite] = useState(initialTask?.isFavorite ?? false);
+
+  // Draft subtasks for new task creation
+  const [draftSubtasks, setDraftSubtasks] = useState<string[]>([]);
+  const [newSubtaskText, setNewSubtaskText] = useState('');
+
+  const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const handleAddDraftSubtask = () => {
+    const trimmed = newSubtaskText.trim();
+    if (!trimmed) {
+      return;
+    }
+    setDraftSubtasks((prev) => [...prev, trimmed]);
+    setNewSubtaskText('');
+  };
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError(null);
+
+    let cleanTitle = '';
+    let cleanDueDate: string | null = null;
+    let cleanDueTime: string | null = null;
+    let cleanDeadline: string | null = null;
+    let cleanDuration: number | null = null;
+
+    try {
+      cleanTitle = validateTaskTitle(title);
+      cleanDueDate = validateDateString(dueDate, 'Due date');
+      cleanDueTime = validateTimeString(dueTime);
+      cleanDeadline = validateDateString(deadline, 'Deadline');
+
+      if (estimatedDuration.trim() !== '') {
+        const parsed = Number(estimatedDuration.trim());
+        cleanDuration = validateDuration(parsed);
+      }
+    } catch (validationError) {
+      setError(
+        validationError instanceof Error ? validationError.message : 'Please check your inputs.',
+      );
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      if (initialTask) {
+        await onSaveUpdate({
+          id: initialTask.id,
+          title: cleanTitle,
+          description: description.trim() || null,
+          priority,
+          dueDate: cleanDueDate,
+          dueTime: cleanDueTime,
+          deadline: cleanDeadline,
+          estimatedDuration: cleanDuration,
+          isFavorite,
+        });
+      } else {
+        await onSaveCreate({
+          title: cleanTitle,
+          description: description.trim() || null,
+          priority,
+          dueDate: cleanDueDate,
+          dueTime: cleanDueTime,
+          deadline: cleanDeadline,
+          estimatedDuration: cleanDuration,
+          isFavorite,
+          subtasks: draftSubtasks,
+        });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save task.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      {/* 1. Title */}
+      <div className="space-y-1.5">
+        <label htmlFor="task-form-title" className="text-xs font-medium text-content-secondary">
+          Task Title
+        </label>
+        <Input
+          id="task-form-title"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="What needs to get done?"
+          autoFocus
+        />
+      </div>
+
+      {/* 2. Description */}
+      <div className="space-y-1.5">
+        <label htmlFor="task-form-desc" className="text-xs font-medium text-content-secondary">
+          Description
+        </label>
+        <textarea
+          id="task-form-desc"
+          rows={3}
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="Add notes, links, or acceptance criteria..."
+          className="w-full rounded-md border border-border-default bg-surface-secondary px-3 py-2 text-sm text-content-main placeholder:text-content-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+        />
+      </div>
+
+      {/* 3, 4, 5. Priority, Due Date, Due Time */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="space-y-1.5">
+          <span className="text-xs font-medium text-content-secondary">Priority</span>
+          <Select
+            value={String(priority)}
+            onValueChange={(val) => setPriority(Number(val) as TaskPriority)}
+          >
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="1">P1 · Urgent</SelectItem>
+              <SelectItem value="2">P2 · High</SelectItem>
+              <SelectItem value="3">P3 · Medium</SelectItem>
+              <SelectItem value="4">P4 · Low</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="space-y-1.5">
+          <label
+            htmlFor="task-form-due-date"
+            className="text-xs font-medium text-content-secondary"
+          >
+            Due Date
+          </label>
+          <Input
+            id="task-form-due-date"
+            type="date"
+            value={dueDate}
+            onChange={(e) => setDueDate(e.target.value)}
+            className="font-mono text-xs"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <label
+            htmlFor="task-form-due-time"
+            className="text-xs font-medium text-content-secondary"
+          >
+            Due Time
+          </label>
+          <Input
+            id="task-form-due-time"
+            type="time"
+            value={dueTime}
+            onChange={(e) => setDueTime(e.target.value)}
+            className="font-mono text-xs"
+          />
+        </div>
+      </div>
+
+      {/* 6, 7, 8. Deadline, Estimated Duration, Favorite */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="space-y-1.5">
+          <label
+            htmlFor="task-form-deadline"
+            className="text-xs font-medium text-content-secondary"
+          >
+            Deadline
+          </label>
+          <Input
+            id="task-form-deadline"
+            type="date"
+            value={deadline}
+            onChange={(e) => setDeadline(e.target.value)}
+            className="font-mono text-xs"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <label
+            htmlFor="task-form-duration"
+            className="text-xs font-medium text-content-secondary"
+          >
+            Estimated Duration (min)
+          </label>
+          <Input
+            id="task-form-duration"
+            type="number"
+            min={1}
+            max={10080}
+            value={estimatedDuration}
+            onChange={(e) => setEstimatedDuration(e.target.value)}
+            placeholder="e.g. 30"
+            className="font-mono text-xs"
+          />
+        </div>
+
+        <div className="flex flex-col justify-end pb-1.5">
+          <label className="flex items-center justify-between rounded-md border border-border-default bg-surface-secondary px-3 py-2 text-xs font-medium text-content-main cursor-pointer">
+            <span className="inline-flex items-center gap-1.5">
+              <Star
+                className="h-3.5 w-3.5 text-status-warning"
+                fill={isFavorite ? 'currentColor' : 'none'}
+              />
+              Favorite
+            </span>
+            <Switch checked={isFavorite} onCheckedChange={setIsFavorite} />
+          </label>
+        </div>
+      </div>
+
+      {/* 9. Subtasks Section */}
+      <div className="rounded-lg border border-border-subtle bg-surface-secondary/30 p-3.5">
+        {isEditing && initialTask ? (
+          <SubtaskList parentTask={initialTask} />
+        ) : (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-content-secondary">Subtasks</span>
+              <span className="font-mono text-xs text-content-muted tabular-nums">
+                {draftSubtasks.length} queued
+              </span>
+            </div>
+
+            {draftSubtasks.length > 0 && (
+              <ul className="space-y-1">
+                {draftSubtasks.map((sub, index) => (
+                  <li
+                    key={`${sub}-${index}`}
+                    className="flex items-center justify-between gap-2 rounded bg-surface-card px-2.5 py-1.5 text-xs text-content-main border border-border-subtle"
+                  >
+                    <span className="truncate">{sub}</span>
+                    <IconButton
+                      label="Remove subtask"
+                      size="sm"
+                      onClick={() =>
+                        setDraftSubtasks((prev) => prev.filter((_, idx) => idx !== index))
+                      }
+                    >
+                      <Trash2 className="h-3 w-3 text-status-danger" />
+                    </IconButton>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="flex items-center gap-2">
+              <Input
+                value={newSubtaskText}
+                onChange={(e) => setNewSubtaskText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddDraftSubtask();
+                  }
+                }}
+                placeholder="Add initial subtask..."
+                className="h-8 text-xs"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={!newSubtaskText.trim()}
+                onClick={handleAddDraftSubtask}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <p className="rounded-md border border-status-danger/30 bg-status-danger-subtle px-3 py-2 text-xs text-status-danger">
+          {error}
+        </p>
+      )}
+
+      {/* 10. Save & Cancel Buttons */}
+      <div className="flex items-center justify-end gap-2 pt-2 border-t border-border-subtle">
+        <Button type="button" variant="secondary" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" variant="primary" disabled={isSaving}>
+          {isSaving ? 'Saving...' : isEditing ? 'Save Changes' : 'Save Task'}
+        </Button>
+      </div>
+    </form>
+  );
+}

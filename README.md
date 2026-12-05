@@ -1,110 +1,55 @@
-# Taskora — Phase 1: Project Foundation & Design System
+# Taskora — Local-First Desktop Task Management
 
-Taskora is a standalone, cross-platform desktop productivity and task management workspace built for **Ubuntu Linux**, **Windows 10**, and **Windows 11**.
-
-> **Phase 1 Scope**: This milestone establishes the project architecture, design tokens, dual-theme system (dark/light/system), three-section desktop layout, reusable UI library, keyboard shortcuts, global search interface, persisted UI state, and Tauri v2 + Rust + SQLite backend foundation. Task CRUD, project persistence, reminders, and analytics are intentionally deferred to subsequent phases.
+Taskora is a standalone, local-first desktop productivity and task management workspace built for **Ubuntu Linux**, **Windows 10**, and **Windows 11**.
 
 ---
 
-## Technology Stack
+## Implemented Phases
 
-### Frontend
-- **React 19** + **TypeScript (strict mode)**
-- **Vite**
-- **Tailwind CSS v4** with centralized CSS design tokens (`src/styles/tokens.css`)
-- **shadcn/ui** component patterns built on Radix UI primitives
-- **Lucide React** icons
-- **Zustand** (modular stores with local persistence)
-- **React Router** (`react-router-dom`)
-- **Sonner** toast notifications
+### Phase 1: Project Foundation & Design System
+- Three-section desktop workspace (`Sidebar`, `TopBar` + main viewport, collapsible/expandable `DetailsPanel`)
+- Dark and light themes with OS system theme synchronization and persisted preferences
+- Reusable shadcn/Radix UI library (`Button`, `Dialog`, `ConfirmDialog`, `DropdownMenu`, `ContextMenu`, `Select`, `Switch`, `Tabs`, `Tooltip`, `Toaster`)
+- Keyboard shortcuts (`Ctrl+K`, `Ctrl+N`, `Ctrl+1`, `Ctrl+2`, `Ctrl+3`, `Ctrl+,`, `Escape`)
+- Tauri v2 desktop configuration with OS-agnostic `app_data_dir()` resolution and window state persistence
 
-### Desktop & Local Storage
-- **Tauri v2** (`src-tauri/`)
-- **Rust** modular command, service, model, and path-resolution layers
-- **SQLite** via `rusqlite` (`bundled`) with OS-agnostic app data directories (`app_data_dir()`) and WAL mode
-- **Window state persistence** via `tauri-plugin-window-state`
-
----
-
-## Project Structure
-
-```text
-taskora/
-├── src/
-│   ├── app/                  # Root App, Providers, and React Router configuration
-│   ├── components/
-│   │   ├── common/           # EmptyState, PageHeader, SectionHeader, Kbd, Logo
-│   │   ├── layout/           # AppShell, Sidebar, TopBar, DetailsPanel
-│   │   ├── navigation/       # GlobalSearchModal, QuickAddModal, AddProjectModal, HelpModal
-│   │   └── ui/               # Reusable shadcn/Radix UI primitives
-│   ├── features/             # Dashboard, Inbox, Today, Upcoming, Anytime, Completed, Projects, Favorites, Filters, Settings
-│   ├── hooks/                # useKeyboardShortcuts, useSystemThemeSync, useBackendHealth
-│   ├── services/             # Tauri IPC bridge (tauri.ts) & isolated Phase 1 demo data (demoData.ts)
-│   ├── stores/               # Separate Zustand stores (theme, sidebar, navigation, ui, search, detailsPanel)
-│   ├── styles/               # Centralized CSS custom properties (light & dark themes)
-│   ├── types/                # Strict TypeScript definitions
-│   ├── utils/                # Date helpers, cn utility, constants
-│   ├── index.css             # Tailwind v4 entrypoint & @theme mappings
-│   └── main.tsx
-├── src-tauri/
-│   ├── src/
-│   │   ├── commands/         # Tauri IPC commands (health_check, get_app_info)
-│   │   ├── database/         # SQLite connection & _foundation_meta table setup
-│   │   ├── models/           # Serializable Rust structs for IPC
-│   │   ├── services/         # System diagnostics & OS platform detection
-│   │   ├── utils/            # OS-agnostic application data directory resolution
-│   │   ├── lib.rs
-│   │   └── main.rs
-│   ├── capabilities/         # Least-privilege Tauri v2 capability manifest
-│   ├── icons/                # Desktop application icons
-│   ├── Cargo.toml
-│   └── tauri.conf.json
-├── eslint.config.js
-├── .prettierrc
-├── tsconfig.json
-└── package.json
-```
+### Phase 2: Core Task Management & SQLite Persistence
+- **SQLite Schema & Migrations (`src-tauri/src/database/migrations.rs`)**:
+  - `tasks` table with UUID primary keys, priority (`1–4`), scheduling (`due_date`, `due_time`, `deadline`), duration tracking, `parent_task_id`, `position`, favorite/archive flags, UTC timestamps, soft-delete (`deleted_at`), and indexed columns.
+  - `task_activity` table recording creation, edits, priority/due-date changes, completion, reopening, soft deletion, and restoration events.
+- **Rust Backend Commands (`src-tauri/src/commands/task_commands.rs`)**:
+  - Full transactional CRUD, soft-delete/restore tree propagation, permanent deletion, completion/reopening, hierarchical subtasks (3+ nesting levels) with circular relationship prevention, task duplication, manual drag-and-drop position persistence, and debounced search.
+- **Frontend Views & Organization**:
+  - **Inbox**, **Today** (Overdue, Due Today, Completed Today), **Anytime** (unscheduled), **Upcoming**, and **Completed & Trash** (grouped by date, with Restore & Delete Forever).
+  - **Quick Add (`Ctrl+N`)** with rapid multi-task entry, **Detailed Task Editor**, **Right Details Panel** with inline editing, nested subtasks, and activity history, plus **dnd-kit** drag-and-drop reordering, sorting, grouping, and priority filters.
 
 ---
 
-## Keyboard Shortcuts
+## Development & Test Commands
 
-| Shortcut | Action |
-| --- | --- |
-| `Ctrl + K` | Open global search modal |
-| `Ctrl + N` | Open Quick Add placeholder |
-| `Ctrl + 1` | Navigate to Inbox |
-| `Ctrl + 2` | Navigate to Today |
-| `Ctrl + 3` | Navigate to Upcoming |
-| `Ctrl + ,` | Open Settings |
-| `Escape` | Close active modal or details panel |
-
-Shortcuts automatically yield when focus is inside text inputs (`<input>`, `<textarea>`, `<select>`, or `contenteditable`).
-
----
-
-## Development & Build Commands
-
-### Web / Frontend Verification
+### Frontend & Unit/Integration Tests
 ```bash
 npm install
 npm run dev          # Start Vite dev server on http://localhost:3000
+npm test             # Run Vitest unit & integration test suite
 npm run lint         # TypeScript strict check (tsc --noEmit)
-npm run lint:eslint  # ESLint check
 npm run format:check # Prettier formatting check
 npm run build        # Production Vite build
 ```
 
-### Tauri v2 Desktop Development (Ubuntu Linux & Windows 10/11)
+### Tauri v2 Desktop & Rust Tests (Ubuntu Linux & Windows 10/11)
 
-Ensure the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/) (Rust toolchain, plus `libwebkit2gtk-4.1-dev` / `build-essential` on Ubuntu or WebView2 + MSVC Build Tools on Windows) are installed, then run:
+Ensure the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/) are installed on your host machine:
 
 ```bash
-# Run desktop app in development mode
+# Run Rust SQLite unit & integration tests
+cd src-tauri && cargo test
+
+# Run Tauri desktop app in development mode
 npx @tauri-apps/cli dev
 
-# Build production desktop installers (.deb / .AppImage / .msi / .exe)
+# Build production desktop bundles (.deb / .AppImage / .msi / .exe)
 npx @tauri-apps/cli build
 ```
 
-When launched via Tauri, SQLite automatically initializes `taskora.db` inside the OS-specific application data directory (XDG data directory on Linux, `%APPDATA%` on Windows) without hardcoded paths.
+SQLite stores `taskora.db` inside the OS-specific application data directory (XDG data dir on Linux, `%APPDATA%` on Windows) without hardcoded paths.

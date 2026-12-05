@@ -11,6 +11,7 @@ import {
 import {cn} from '@/utils/cn';
 import {IconButton} from '@/components/ui/icon-button';
 import {Badge} from '@/components/ui/badge';
+import {TaskDetails} from '@/features/tasks/components/TaskDetails';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
 
 const PRIORITY_LABELS = {
@@ -23,6 +24,7 @@ const PRIORITY_LABELS = {
 export function DetailsPanel() {
   const isOpen = useDetailsPanelStore((state) => state.isOpen);
   const isExpanded = useDetailsPanelStore((state) => state.isExpanded);
+  const selectedTask = useDetailsPanelStore((state) => state.selectedTask);
   const selectedSampleTask = useDetailsPanelStore((state) => state.selectedSampleTask);
   const closePanel = useDetailsPanelStore((state) => state.closePanel);
   const toggleExpanded = useDetailsPanelStore((state) => state.toggleExpanded);
@@ -40,7 +42,7 @@ export function DetailsPanel() {
       aria-label="Task details panel"
       className={cn(
         'flex h-full shrink-0 flex-col border-l border-border-default bg-surface-sidebar transition-[width] duration-200 ease-out',
-        isExpanded ? 'w-[440px] max-w-[50vw]' : 'w-[340px] max-w-[42vw]',
+        isExpanded ? 'w-[460px] max-w-[50vw]' : 'w-[360px] max-w-[44vw]',
       )}
     >
       {/* Header */}
@@ -71,12 +73,14 @@ export function DetailsPanel() {
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto p-5 space-y-5">
-        {selectedSampleTask ? (
-          <>
+      <div className="flex-1 overflow-y-auto p-5">
+        {selectedTask ? (
+          <TaskDetails task={selectedTask} />
+        ) : selectedSampleTask ? (
+          <div className="space-y-5">
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2 text-xs text-content-muted">
-                <span>Phase 1 Sample Preview</span>
+                <span>Preview Item</span>
                 <Badge variant={priorityMeta.variant}>
                   <Flag className="h-3 w-3" />
                   {priorityMeta.label}
@@ -119,20 +123,13 @@ export function DetailsPanel() {
                 </span>
               </div>
             </div>
-
-            <div className="rounded-lg border border-dashed border-border-default bg-surface-secondary/50 p-4 text-xs leading-relaxed text-content-secondary">
-              Editing task descriptions, subtasks, reminders, and comments will be connected to
-              local SQLite storage in Phase 2.
-            </div>
-          </>
+          </div>
         ) : (
           <div className="rounded-lg border border-dashed border-border-default bg-surface-card p-5 text-center space-y-2">
-            <p className="font-display text-sm font-semibold text-content-main">
-              Details Inspector Ready
-            </p>
+            <p className="font-display text-sm font-semibold text-content-main">No Task Selected</p>
             <p className="text-xs leading-relaxed text-content-secondary">
-              Select a sample task from the Dashboard or use the inspector toggle to preview how
-              task metadata, subtasks, and scheduling controls will appear here.
+              Click any task in Inbox, Today, Anytime, Completed, or Search to view and edit its
+              metadata, subtasks, and activity history.
             </p>
           </div>
         )}

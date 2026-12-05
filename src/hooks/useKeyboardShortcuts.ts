@@ -24,6 +24,7 @@ export function useKeyboardShortcuts(): void {
   const openQuickAdd = useUIStore((state) => state.openQuickAdd);
   const closeAllOverlays = useUIStore((state) => state.closeAllOverlays);
   const isQuickAddOpen = useUIStore((state) => state.isQuickAddOpen);
+  const isTaskEditorOpen = useUIStore((state) => state.isTaskEditorOpen);
   const isAddProjectOpen = useUIStore((state) => state.isAddProjectOpen);
   const isHelpOpen = useUIStore((state) => state.isHelpOpen);
   const isShortcutsOpen = useUIStore((state) => state.isShortcutsOpen);
@@ -42,7 +43,13 @@ export function useKeyboardShortcuts(): void {
           closeSearch();
           return;
         }
-        if (isQuickAddOpen || isAddProjectOpen || isHelpOpen || isShortcutsOpen) {
+        if (
+          isQuickAddOpen ||
+          isTaskEditorOpen ||
+          isAddProjectOpen ||
+          isHelpOpen ||
+          isShortcutsOpen
+        ) {
           event.preventDefault();
           closeAllOverlays();
           return;
@@ -75,7 +82,7 @@ export function useKeyboardShortcuts(): void {
         case 'n':
           event.preventDefault();
           closeSearch();
-          openQuickAdd();
+          openQuickAdd(null);
           break;
         case '1':
           event.preventDefault();
@@ -118,6 +125,7 @@ export function useKeyboardShortcuts(): void {
     openQuickAdd,
     closeAllOverlays,
     isQuickAddOpen,
+    isTaskEditorOpen,
     isAddProjectOpen,
     isHelpOpen,
     isShortcutsOpen,

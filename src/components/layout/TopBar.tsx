@@ -29,7 +29,7 @@ import {useSearchStore} from '@/stores/searchStore';
 import {useUIStore} from '@/stores/uiStore';
 import {useThemeStore} from '@/stores/themeStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
-import {DEMO_TODAY_TASKS} from '@/services/demoData';
+import {useTaskStore} from '@/features/tasks/stores/taskStore';
 
 export function TopBar() {
   const navigate = useNavigate();
@@ -44,8 +44,10 @@ export function TopBar() {
   const setTheme = useThemeStore((state) => state.setTheme);
 
   const isDetailsOpen = useDetailsPanelStore((state) => state.isOpen);
+  const openTaskPanel = useDetailsPanelStore((state) => state.openTaskPanel);
   const openDetailsPanel = useDetailsPanelStore((state) => state.openPanel);
   const closeDetailsPanel = useDetailsPanelStore((state) => state.closePanel);
+  const allTasks = useTaskStore((state) => state.allTasks);
 
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border-default bg-surface-sidebar/80 px-5 backdrop-blur-xs">
@@ -98,8 +100,8 @@ export function TopBar() {
           <Kbd className="hidden sm:inline-flex">Ctrl+K</Kbd>
         </Button>
 
-        {/* Quick Add Placeholder Button */}
-        <Button variant="primary" size="sm" onClick={openQuickAdd}>
+        {/* Quick Add Button */}
+        <Button variant="primary" size="sm" onClick={() => openQuickAdd(null)}>
           <Plus className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">Quick Add</span>
         </Button>
@@ -111,8 +113,10 @@ export function TopBar() {
           onClick={() => {
             if (isDetailsOpen) {
               closeDetailsPanel();
+            } else if (allTasks.length > 0) {
+              openTaskPanel(allTasks[0]);
             } else {
-              openDetailsPanel(DEMO_TODAY_TASKS[0]);
+              openDetailsPanel();
             }
           }}
         >

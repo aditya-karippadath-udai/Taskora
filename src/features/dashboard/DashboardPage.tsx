@@ -1,11 +1,10 @@
+import {useMemo} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {
   AlertCircle,
   ArrowRight,
   CalendarClock,
   CheckCircle2,
-  Circle,
-  Clock,
   Folder,
   ListTodo,
   Plus,
@@ -13,67 +12,107 @@ import {
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card';
 import {Button} from '@/components/ui/button';
 import {SectionHeader} from '@/components/common/section-header';
+import {TaskList} from '@/features/tasks/components/TaskList';
 import {formatWorkspaceDate, getTimeOfDayGreeting} from '@/utils/date';
-import {
-  DEMO_OVERVIEW_METRICS,
-  DEMO_PRODUCTIVITY_WEEK,
-  DEMO_PROJECTS,
-  DEMO_TODAY_TASKS,
-  DEMO_UPCOMING_TASKS,
-} from '@/services/demoData';
-import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
+import {getLocalTodayYmd} from '@/features/tasks/utils/taskValidation';
+import {DEMO_PROJECTS} from '@/services/demoData';
+import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useUIStore} from '@/stores/uiStore';
-import type {SampleTask} from '@/types/sample';
 import {cn} from '@/utils/cn';
-
-const PRIORITY_TEXT: Record<SampleTask['priority'], {label: string; colorClass: string}> = {
-  p1: {label: 'P1', colorClass: 'text-status-danger'},
-  p2: {label: 'P2', colorClass: 'text-status-warning'},
-  p3: {label: 'P3', colorClass: 'text-accent-primary'},
-  p4: {label: 'P4', colorClass: 'text-content-muted'},
-};
 
 export function DashboardPage() {
   const navigate = useNavigate();
-  const openPanel = useDetailsPanelStore((state) => state.openPanel);
-  const selectedSampleTask = useDetailsPanelStore((state) => state.selectedSampleTask);
-  const isPanelOpen = useDetailsPanelStore((state) => state.isOpen);
+  const allTasks = useTaskStore((state) => state.allTasks);
+  const todayTasks = useTaskStore((state) => state.todayTasks);
+  const completedTasks = useTaskStore((state) => state.completedTasks);
   const openQuickAdd = useUIStore((state) => state.openQuickAdd);
 
   const greeting = getTimeOfDayGreeting();
   const formattedDate = formatWorkspaceDate();
+  const todayYmd = getLocalTodayYmd();
+
+  const upcomingTasks = useMemo(
+    () =>
+      allTasks
+        .filter(
+          (task) => task.status === 'todo' && task.dueDate !== null && task.dueDate > todayYmd,
+        )
+        .sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? '')),
+    [allTasks, todayYmd],
+  );
+
+  const activeTodayAndOverdue = useMemo(
+    () => [...todayTasks.overdue, ...todayTasks.dueToday],
+    [todayTasks.dueToday, todayTasks.overdue],
+  );
+
+  const activeTotalCount = useMemo(
+    () => allTasks.filter((t) => t.status === 'todo').length,
+    [allTasks],
+  );
+
+  const totalRootCount = activeTotalCount + completedTasks.length;
+  const completionRate =
+    totalRootCount > 0 ? Math.round((completedTasks.length / totalRootCount) * 100) : 0;
+
   const favoriteProjects = DEMO_PROJECTS.filter((project) => project.isFavorite);
 
   const overviewCards = [
     {
       label: 'Tasks Completed',
-      value: DEMO_OVERVIEW_METRICS.completed,
-      note: 'Sample weekly count',
+      value: completedTasks.length,
+      note: 'Persisted completion log',
       icon: CheckCircle2,
       toneClass: 'text-accent-secondary',
     },
     {
       label: 'Tasks Remaining',
-      value: DEMO_OVERVIEW_METRICS.remaining,
-      note: 'Sample active queue',
+      value: activeTotalCount,
+      note: 'Active tasks across workspace',
       icon: ListTodo,
       toneClass: 'text-accent-primary',
     },
     {
       label: 'Overdue Tasks',
-      value: DEMO_OVERVIEW_METRICS.overdue,
-      note: 'Sample past-due items',
+      value: todayTasks.overdue.length,
+      note: 'Past local due date',
       icon: AlertCircle,
       toneClass: 'text-status-danger',
     },
     {
       label: 'Upcoming Tasks',
-      value: DEMO_OVERVIEW_METRICS.upcoming,
-      note: 'Sample 7-day horizon',
+      value: upcomingTasks.length,
+      note: 'Scheduled after today',
       icon: CalendarClock,
       toneClass: 'text-status-warning',
     },
   ];
+
+  const priorityBreakdown = useMemo(() => {
+    const active = allTasks.filter((t) => t.status === 'todo');
+    return [
+      {
+        label: 'P1 · Urgent',
+        count: active.filter((t) => t.priority === 1).length,
+        colorClass: 'bg-status-danger',
+      },
+      {
+        label: 'P2 · High',
+        count: active.filter((t) => t.priority === 2).length,
+        colorClass: 'bg-status-warning',
+      },
+      {
+        label: 'P3 · Medium',
+        count: active.filter((t) => t.priority === 3).length,
+        colorClass: 'bg-accent-primary',
+      },
+      {
+        label: 'P4 · Low',
+        count: active.filter((t) => t.priority === 4).length,
+        colorClass: 'bg-content-muted',
+      },
+    ];
+  }, [allTasks]);
 
   return (
     <div className="space-y-8 pb-8">
@@ -81,22 +120,22 @@ export function DashboardPage() {
       <section className="flex flex-col gap-4 border-b border-border-subtle pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-content-muted tabular-nums">
-            {formattedDate} · Sample Workspace Preview
+            {formattedDate} · Local-First Workspace
           </p>
           <h1 className="font-display text-2xl font-semibold tracking-tight text-content-main sm:text-3xl text-balance">
             {greeting}, ready for focused work.
           </h1>
           <p className="max-w-2xl text-sm text-content-secondary leading-relaxed">
-            Organize priorities, projects, and upcoming milestones in one calm desktop workspace.
-            Values below are static Phase 1 demo data and are not stored in SQLite.
+            Your tasks, priorities, and subtasks are synchronized live across Inbox, Today, Anytime,
+            and Completed views.
           </p>
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
-          <Button variant="secondary" size="md" onClick={() => navigate('/settings')}>
-            Workspace Settings
+          <Button variant="secondary" size="md" onClick={() => navigate('/inbox')}>
+            Open Inbox
           </Button>
-          <Button variant="primary" size="md" onClick={openQuickAdd}>
+          <Button variant="primary" size="md" onClick={() => openQuickAdd(null)}>
             <Plus className="h-4 w-4" />
             Quick Add
           </Button>
@@ -131,14 +170,13 @@ export function DashboardPage() {
 
       {/* Main Dashboard Grid */}
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left Column: Today's & Upcoming Sample Tasks */}
+        {/* Left Column: Today's & Upcoming Tasks */}
         <div className="space-y-6 lg:col-span-7">
-          {/* Today's Tasks */}
           <Card>
             <CardHeader className="pb-3">
               <SectionHeader
-                title="Today's Tasks"
-                subtitle="Sample preview · Click any row to inspect in the right details panel"
+                title="Today & Overdue"
+                subtitle="Active tasks due today or past due"
                 action={
                   <button
                     type="button"
@@ -152,130 +190,106 @@ export function DashboardPage() {
               />
             </CardHeader>
             <CardContent className="pt-0">
-              <div className="divide-y divide-border-subtle">
-                {DEMO_TODAY_TASKS.map((task) => {
-                  const isSelected = isPanelOpen && selectedSampleTask?.id === task.id;
-                  const priority = PRIORITY_TEXT[task.priority];
-                  return (
-                    <button
-                      key={task.id}
-                      type="button"
-                      onClick={() => openPanel(task)}
-                      className={cn(
-                        'flex w-full items-start justify-between gap-4 py-3 px-2 -mx-2 rounded-md text-left transition-colors cursor-pointer',
-                        isSelected ? 'bg-surface-active' : 'hover:bg-surface-hover',
-                      )}
-                    >
-                      <div className="flex min-w-0 items-start gap-3">
-                        <Circle
-                          className="mt-0.5 h-4 w-4 shrink-0 text-content-muted"
-                          aria-hidden="true"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-content-main leading-snug">
-                            {task.title}
-                          </p>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-content-secondary">
-                            <span>{task.project}</span>
-                            <span aria-hidden="true">·</span>
-                            <span
-                              className={cn(
-                                'font-mono tabular-nums',
-                                task.status === 'overdue' && 'text-status-danger font-medium',
-                              )}
-                            >
-                              {task.dueLabel}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <span
-                        className={cn(
-                          'shrink-0 font-mono text-xs font-semibold tabular-nums',
-                          priority.colorClass,
-                        )}
-                      >
-                        {priority.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              {activeTodayAndOverdue.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-border-default px-4 py-8 text-center space-y-2">
+                  <p className="text-sm font-medium text-content-main">
+                    No tasks scheduled for today yet
+                  </p>
+                  <p className="text-xs text-content-secondary">
+                    Use Quick Add with today&apos;s date to populate your daily focus list.
+                  </p>
+                  <Button size="sm" variant="secondary" onClick={() => openQuickAdd(todayYmd)}>
+                    Schedule Task for Today
+                  </Button>
+                </div>
+              ) : (
+                <TaskList tasks={activeTodayAndOverdue.slice(0, 6)} enableReorder={false} />
+              )}
             </CardContent>
           </Card>
 
-          {/* Upcoming Tasks */}
           <Card>
             <CardHeader className="pb-3">
               <SectionHeader
-                title="Upcoming Tasks"
-                subtitle="Sample horizon preview · Scheduling arrives in Phase 2"
+                title="Upcoming Schedule"
+                subtitle="Tasks with future due dates"
                 action={
                   <button
                     type="button"
                     onClick={() => navigate('/upcoming')}
                     className="inline-flex items-center gap-1 text-xs font-medium text-accent-primary hover:text-accent-primary-hover transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    Open Upcoming
+                    Upcoming View
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 }
               />
             </CardHeader>
             <CardContent className="pt-0">
-              <div className="divide-y divide-border-subtle">
-                {DEMO_UPCOMING_TASKS.map((task) => {
-                  const isSelected = isPanelOpen && selectedSampleTask?.id === task.id;
-                  return (
-                    <button
-                      key={task.id}
-                      type="button"
-                      onClick={() => openPanel(task)}
-                      className={cn(
-                        'flex w-full items-start justify-between gap-4 py-3 px-2 -mx-2 rounded-md text-left transition-colors cursor-pointer',
-                        isSelected ? 'bg-surface-active' : 'hover:bg-surface-hover',
-                      )}
-                    >
-                      <div className="flex min-w-0 items-start gap-3">
-                        <Clock
-                          className="mt-0.5 h-4 w-4 shrink-0 text-content-muted"
-                          aria-hidden="true"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-content-main leading-snug">
-                            {task.title}
-                          </p>
-                          <p className="mt-1 text-xs text-content-secondary">{task.project}</p>
-                        </div>
-                      </div>
-
-                      <span className="shrink-0 font-mono text-xs text-content-muted tabular-nums whitespace-nowrap">
-                        {task.dueLabel}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              {upcomingTasks.length === 0 ? (
+                <p className="py-4 text-xs text-content-muted">
+                  No upcoming tasks scheduled after today.
+                </p>
+              ) : (
+                <TaskList tasks={upcomingTasks.slice(0, 5)} enableReorder={false} />
+              )}
             </CardContent>
           </Card>
         </div>
 
-        {/* Right Column: Favorite Projects & Productivity Overview */}
+        {/* Right Column: Priority Summary & Projects Preview */}
         <div className="space-y-6 lg:col-span-5">
-          {/* Favorite Projects */}
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle>Active Priority Distribution</CardTitle>
+              <CardDescription>Live breakdown of open tasks by priority level</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3.5">
+              {priorityBreakdown.map((item) => {
+                const pct =
+                  activeTotalCount > 0 ? Math.round((item.count / activeTotalCount) * 100) : 0;
+                return (
+                  <div key={item.label} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-content-main">{item.label}</span>
+                      <span className="font-mono text-content-secondary tabular-nums">
+                        {item.count} tasks · {pct}%
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-surface-secondary">
+                      <div
+                        className={cn(
+                          'h-full rounded-full transition-all duration-300',
+                          item.colorClass,
+                        )}
+                        style={{width: `${pct}%`}}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div className="pt-2 border-t border-border-subtle flex items-center justify-between text-xs text-content-muted">
+                <span>Overall completion rate</span>
+                <span className="font-mono font-medium text-accent-secondary tabular-nums">
+                  {completionRate}% ({completedTasks.length}/{totalRootCount})
+                </span>
+              </div>
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader className="pb-3">
               <SectionHeader
-                title="Favorite Projects"
-                subtitle="Sample pinned projects"
+                title="Projects Preview"
+                subtitle="Full project CRUD arrives in Phase 3"
                 action={
                   <button
                     type="button"
                     onClick={() => navigate('/projects')}
                     className="inline-flex items-center gap-1 text-xs font-medium text-accent-primary hover:text-accent-primary-hover transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    All Projects
+                    Projects
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 }
@@ -305,49 +319,9 @@ export function DashboardPage() {
                         </p>
                       </div>
                     </div>
-                    <span className="font-mono text-xs text-content-muted tabular-nums shrink-0">
-                      {project.sampleTaskCount} sample
-                    </span>
+                    <span className="font-mono text-xs text-content-muted shrink-0">Phase 3</span>
                   </button>
                 ))}
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Productivity Overview */}
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle>Productivity Overview</CardTitle>
-              <CardDescription>
-                Sample weekly completion distribution · Live analytics arrive in a later phase
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3.5">
-              {DEMO_PRODUCTIVITY_WEEK.map((day) => {
-                const percentage = Math.round((day.completed / day.planned) * 100);
-                return (
-                  <div key={day.label} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-content-main">{day.label}</span>
-                      <span className="font-mono text-content-secondary tabular-nums">
-                        {day.completed} / {day.planned} tasks · {percentage}%
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-surface-secondary">
-                      <div
-                        className="h-full rounded-full bg-accent-primary transition-all duration-300"
-                        style={{width: `${percentage}%`}}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-
-              <div className="pt-2 border-t border-border-subtle flex items-center justify-between text-xs text-content-muted">
-                <span>Sample completion rate</span>
-                <span className="font-mono font-medium text-accent-secondary tabular-nums">
-                  77% average
-                </span>
               </div>
             </CardContent>
           </Card>
