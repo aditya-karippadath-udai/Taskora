@@ -1,3 +1,5 @@
+import type {Label} from '@/features/labels/types/label';
+
 export type TaskPriority = 1 | 2 | 3 | 4;
 
 export type TaskStatus = 'todo' | 'completed';
@@ -25,6 +27,7 @@ export interface Task {
   deletedAt: string | null;
   subtaskCount: number;
   completedSubtaskCount: number;
+  labels: Label[];
 }
 
 export interface TaskActivity {
@@ -48,6 +51,7 @@ export interface CreateTaskInput {
   projectId?: string | null;
   sectionId?: string | null;
   subtasks?: string[];
+  labelIds?: string[];
 }
 
 export interface UpdateTaskInput {
@@ -63,6 +67,7 @@ export interface UpdateTaskInput {
   parentTaskId?: string | null;
   projectId?: string | null;
   sectionId?: string | null;
+  labelIds?: string[];
 }
 
 export interface CreateSubtaskInput {

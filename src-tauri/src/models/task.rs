@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::models::Label;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TaskStatus {
@@ -48,6 +50,8 @@ pub struct Task {
     pub deleted_at: Option<String>,
     pub subtask_count: i64,
     pub completed_subtask_count: i64,
+    #[serde(default)]
+    pub labels: Vec<Label>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -65,6 +69,8 @@ pub struct CreateTaskInput {
     pub project_id: Option<String>,
     pub section_id: Option<String>,
     pub subtasks: Option<Vec<String>>,
+    #[serde(default)]
+    pub label_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -82,6 +88,7 @@ pub struct UpdateTaskInput {
     pub parent_task_id: Option<Option<String>>,
     pub project_id: Option<Option<String>>,
     pub section_id: Option<Option<String>>,
+    pub label_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -1,5 +1,5 @@
-import {useState} from 'react';
-import {Plus, Star, Trash2} from 'lucide-react';
+import {useEffect, useState} from 'react';
+import {Inbox, Plus, Star, Trash2} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
@@ -11,6 +11,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {LabelMultiSelect} from '@/features/labels/components/LabelMultiSelect';
+import {projectService} from '@/features/projects/services/projectService';
+import type {Section} from '@/features/projects/types/project';
+import {useProjectStore} from '@/features/projects/stores/projectStore';
 import type {
   CreateTaskInput,
   Task,
@@ -25,9 +29,14 @@ import {
 } from '@/features/tasks/utils/taskValidation';
 import {SubtaskList} from '@/features/tasks/components/SubtaskList';
 
+const INBOX_VALUE = '__inbox__';
+const NO_SECTION_VALUE = '__none__';
+
 export interface TaskFormProps {
   initialTask?: Task | null;
   defaultDueDate?: string | null;
+  defaultProjectId?: string | null;
+  defaultSectionId?: string | null;
   onSaveCreate: (input: CreateTaskInput) => Promise<void>;
   onSaveUpdate: (input: UpdateTaskInput) => Promise<void>;
   onCancel: () => void;
@@ -36,11 +45,14 @@ export interface TaskFormProps {
 export function TaskForm({
   initialTask,
   defaultDueDate = null,
+  defaultProjectId = null,
+  defaultSectionId = null,
   onSaveCreate,
   onSaveUpdate,
   onCancel,
 }: TaskFormProps) {
   const isEditing = Boolean(initialTask);
+  const projects = useProjectStore((state) => state.projects);
 
   const [title, setTitle] = useState(initialTask?.title ?? '');
   const [description, setDescription] = useState(initialTask?.description ?? '');
@@ -53,12 +65,45 @@ export function TaskForm({
   );
   const [isFavorite, setIsFavorite] = useState(initialTask?.isFavorite ?? false);
 
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(
+    initialTask?.projectId ?? defaultProjectId ?? INBOX_VALUE,
+  );
+  const [selectedSectionId, setSelectedSectionId] = useState<string>(
+    initialTask?.sectionId ?? defaultSectionId ?? NO_SECTION_VALUE,
+  );
+  const [sections, setSections] = useState<Section[]>([]);
+  const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>(
+    initialTask?.labels.map((l) => l.id) ?? [],
+  );
+
   // Draft subtasks for new task creation
   const [draftSubtasks, setDraftSubtasks] = useState<string[]>([]);
   const [newSubtaskText, setNewSubtaskText] = useState('');
 
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    if (selectedProjectId === INBOX_VALUE) {
+      setSections([]);
+      setSelectedSectionId(NO_SECTION_VALUE);
+      return;
+    }
+
+    let cancelled = false;
+    void projectService.getProjectSections(selectedProjectId).then((loaded) => {
+      if (!cancelled) {
+        setSections(loaded);
+        setSelectedSectionId((prev) =>
+          loaded.some((s) => s.id === prev) ? prev : NO_SECTION_VALUE,
+        );
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProjectId]);
 
   const handleAddDraftSubtask = () => {
     const trimmed = newSubtaskText.trim();
@@ -96,6 +141,10 @@ export function TaskForm({
       return;
     }
 
+    const projectId = selectedProjectId === INBOX_VALUE ? null : selectedProjectId;
+    const sectionId =
+      projectId && selectedSectionId !== NO_SECTION_VALUE ? selectedSectionId : null;
+
     setIsSaving(true);
     try {
       if (initialTask) {
@@ -109,6 +158,9 @@ export function TaskForm({
           deadline: cleanDeadline,
           estimatedDuration: cleanDuration,
           isFavorite,
+          projectId,
+          sectionId,
+          labelIds: selectedLabelIds,
         });
       } else {
         await onSaveCreate({
@@ -120,6 +172,9 @@ export function TaskForm({
           deadline: cleanDeadline,
           estimatedDuration: cleanDuration,
           isFavorite,
+          projectId,
+          sectionId,
+          labelIds: selectedLabelIds,
           subtasks: draftSubtasks,
         });
       }
@@ -161,7 +216,57 @@ export function TaskForm({
         />
       </div>
 
-      {/* 3, 4, 5. Priority, Due Date, Due Time */}
+      {/* Project & Section */}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <span className="text-xs font-medium text-content-secondary">Project</span>
+          <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={INBOX_VALUE}>
+                <span className="inline-flex items-center gap-2">
+                  <Inbox className="h-3.5 w-3.5 text-content-secondary" />
+                  Inbox (No Project)
+                </span>
+              </SelectItem>
+              {projects.map((project) => (
+                <SelectItem key={project.id} value={project.id}>
+                  <span className="inline-flex items-center gap-2">
+                    <span
+                      className="h-2.5 w-2.5 rounded-xs shrink-0"
+                      style={{backgroundColor: project.color}}
+                    />
+                    {project.name}
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {selectedProjectId !== INBOX_VALUE && (
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-content-secondary">Section</span>
+            <Select value={selectedSectionId} onValueChange={setSelectedSectionId}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_SECTION_VALUE}>Unsectioned</SelectItem>
+                {sections.map((section) => (
+                  <SelectItem key={section.id} value={section.id}>
+                    {section.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+      </div>
+
+      {/* Priority, Due Date, Due Time */}
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="space-y-1.5">
           <span className="text-xs font-medium text-content-secondary">Priority</span>
@@ -214,7 +319,7 @@ export function TaskForm({
         </div>
       </div>
 
-      {/* 6, 7, 8. Deadline, Estimated Duration, Favorite */}
+      {/* Deadline, Estimated Duration, Favorite */}
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="space-y-1.5">
           <label
@@ -265,7 +370,13 @@ export function TaskForm({
         </div>
       </div>
 
-      {/* 9. Subtasks Section */}
+      {/* Labels */}
+      <div className="space-y-1.5">
+        <span className="text-xs font-medium text-content-secondary">Labels</span>
+        <LabelMultiSelect selectedLabelIds={selectedLabelIds} onChange={setSelectedLabelIds} />
+      </div>
+
+      {/* Subtasks Section */}
       <div className="rounded-lg border border-border-subtle bg-surface-secondary/30 p-3.5">
         {isEditing && initialTask ? (
           <SubtaskList parentTask={initialTask} />
@@ -334,7 +445,7 @@ export function TaskForm({
         </p>
       )}
 
-      {/* 10. Save & Cancel Buttons */}
+      {/* Save & Cancel Buttons */}
       <div className="flex items-center justify-end gap-2 pt-2 border-t border-border-subtle">
         <Button type="button" variant="secondary" onClick={onCancel}>
           Cancel

@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use super::connection::DatabaseError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
 
 pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
     conn.execute_batch(
@@ -91,6 +91,163 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
 
             INSERT OR IGNORE INTO _schema_migrations (version, name, applied_at)
             VALUES (2, 'phase_2_core_tasks', datetime('now'));
+            ",
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 3 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS projects (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT,
+                icon TEXT NOT NULL DEFAULT 'folder',
+                color TEXT NOT NULL DEFAULT '#3B82F6',
+                is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1)),
+                is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
+                view_type TEXT NOT NULL DEFAULT 'list' CHECK (view_type IN ('list', 'board', 'table')),
+                position INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                completed_at TEXT,
+                deleted_at TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_projects_favorite ON projects(is_favorite);
+            CREATE INDEX IF NOT EXISTS idx_projects_archived ON projects(is_archived);
+            CREATE INDEX IF NOT EXISTS idx_projects_position ON projects(position);
+            CREATE INDEX IF NOT EXISTS idx_projects_deleted_at ON projects(deleted_at);
+
+            CREATE TABLE IF NOT EXISTS sections (
+                id TEXT PRIMARY KEY NOT NULL,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                position INTEGER NOT NULL DEFAULT 0,
+                is_collapsed INTEGER NOT NULL DEFAULT 0 CHECK (is_collapsed IN (0, 1)),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_sections_project_position
+                ON sections(project_id, position);
+
+            CREATE TABLE IF NOT EXISTS labels (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                color TEXT NOT NULL DEFAULT '#3B82F6',
+                description TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS task_labels (
+                task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                label_id TEXT NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (task_id, label_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_task_labels_label_id ON task_labels(label_id);
+
+            CREATE TABLE IF NOT EXISTS project_templates (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT,
+                icon TEXT NOT NULL DEFAULT 'folder',
+                color TEXT NOT NULL DEFAULT '#3B82F6',
+                view_type TEXT NOT NULL DEFAULT 'list' CHECK (view_type IN ('list', 'board', 'table')),
+                sections_json TEXT NOT NULL DEFAULT '[]',
+                is_builtin INTEGER NOT NULL DEFAULT 0 CHECK (is_builtin IN (0, 1)),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_tasks_section_id ON tasks(section_id);
+
+            INSERT OR IGNORE INTO project_templates (
+                id, name, description, icon, color, view_type, sections_json, is_builtin, created_at, updated_at
+            ) VALUES
+                (
+                    'tpl-software-dev',
+                    'Software Development',
+                    'Structured engineering workflow from planning through QA and release.',
+                    'code',
+                    '#3B82F6',
+                    'board',
+                    '[\"Planning\",\"Backlog\",\"In Progress\",\"Testing\",\"Completed\"]',
+                    1,
+                    datetime('now'),
+                    datetime('now')
+                ),
+                (
+                    'tpl-study-plan',
+                    'Study Plan',
+                    'Organize topics across learning, hands-on practice, and spaced revision.',
+                    'book-open',
+                    '#8B5CF6',
+                    'list',
+                    '[\"To Learn\",\"Learning\",\"Practice\",\"Revision\",\"Completed\"]',
+                    1,
+                    datetime('now'),
+                    datetime('now')
+                ),
+                (
+                    'tpl-personal-goals',
+                    'Personal Goals',
+                    'Track personal milestones and steady progress at your own pace.',
+                    'target',
+                    '#22C55E',
+                    'list',
+                    '[\"Not Started\",\"In Progress\",\"Completed\"]',
+                    1,
+                    datetime('now'),
+                    datetime('now')
+                ),
+                (
+                    'tpl-work-management',
+                    'Work Management',
+                    'Coordinate deliverables across backlog, active execution, and review.',
+                    'briefcase',
+                    '#F59E0B',
+                    'board',
+                    '[\"Backlog\",\"In Review\",\"Active\",\"Done\"]',
+                    1,
+                    datetime('now'),
+                    datetime('now')
+                ),
+                (
+                    'tpl-research-project',
+                    'Research Project',
+                    'Manage literature review, methodology, experiments, and final write-up.',
+                    'microscope',
+                    '#06B6D4',
+                    'list',
+                    '[\"Literature Review\",\"Methodology\",\"Experiments\",\"Drafting\",\"Completed\"]',
+                    1,
+                    datetime('now'),
+                    datetime('now')
+                ),
+                (
+                    'tpl-empty',
+                    'Custom Empty Project',
+                    'Start from a clean canvas with no predefined sections.',
+                    'folder',
+                    '#64748B',
+                    'list',
+                    '[]',
+                    1,
+                    datetime('now'),
+                    datetime('now')
+                );
+
+            INSERT OR REPLACE INTO _foundation_meta (key, value)
+            VALUES ('schema_version', '3');
+
+            INSERT OR IGNORE INTO _schema_migrations (version, name, applied_at)
+            VALUES (3, 'phase_3_projects_sections_labels', datetime('now'));
             ",
         )?;
         tx.commit()?;

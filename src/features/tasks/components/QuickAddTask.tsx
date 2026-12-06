@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {toast} from 'sonner';
-import {CalendarDays, Clock, Flag, PlusCircle} from 'lucide-react';
+import {CalendarDays, Clock, Flag, FolderKanban, Inbox, Layers, PlusCircle} from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -19,6 +19,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {LabelMultiSelect} from '@/features/labels/components/LabelMultiSelect';
+import {projectService} from '@/features/projects/services/projectService';
+import type {Section} from '@/features/projects/types/project';
+import {useProjectStore} from '@/features/projects/stores/projectStore';
 import type {TaskPriority} from '@/features/tasks/types/task';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useUIStore} from '@/stores/uiStore';
@@ -28,12 +32,18 @@ import {
   validateTimeString,
 } from '@/features/tasks/utils/taskValidation';
 
+const INBOX_VALUE = '__inbox__';
+const NO_SECTION_VALUE = '__none__';
+
 export function QuickAddTask() {
   const isOpen = useUIStore((state) => state.isQuickAddOpen);
   const defaultDueDate = useUIStore((state) => state.quickAddDefaultDueDate);
+  const defaultProjectId = useUIStore((state) => state.quickAddDefaultProjectId);
+  const defaultSectionId = useUIStore((state) => state.quickAddDefaultSectionId);
   const closeQuickAdd = useUIStore((state) => state.closeQuickAdd);
   const openTaskEditor = useUIStore((state) => state.openTaskEditor);
 
+  const projects = useProjectStore((state) => state.projects);
   const createTask = useTaskStore((state) => state.createTask);
 
   const [title, setTitle] = useState('');
@@ -41,6 +51,10 @@ export function QuickAddTask() {
   const [priority, setPriority] = useState<TaskPriority>(4);
   const [dueDate, setDueDate] = useState('');
   const [dueTime, setDueTime] = useState('');
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(INBOX_VALUE);
+  const [selectedSectionId, setSelectedSectionId] = useState<string>(NO_SECTION_VALUE);
+  const [sections, setSections] = useState<Section[]>([]);
+  const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>([]);
   const [keepOpen, setKeepOpen] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -54,10 +68,35 @@ export function QuickAddTask() {
       setPriority(4);
       setDueDate(defaultDueDate ?? '');
       setDueTime('');
+      setSelectedProjectId(defaultProjectId ?? INBOX_VALUE);
+      setSelectedSectionId(defaultSectionId ?? NO_SECTION_VALUE);
+      setSelectedLabelIds([]);
       setError(null);
       window.setTimeout(() => titleInputRef.current?.focus(), 20);
     }
-  }, [isOpen, defaultDueDate]);
+  }, [isOpen, defaultDueDate, defaultProjectId, defaultSectionId]);
+
+  useEffect(() => {
+    if (!isOpen || selectedProjectId === INBOX_VALUE) {
+      setSections([]);
+      setSelectedSectionId(NO_SECTION_VALUE);
+      return;
+    }
+
+    let cancelled = false;
+    void projectService.getProjectSections(selectedProjectId).then((loaded) => {
+      if (!cancelled) {
+        setSections(loaded);
+        setSelectedSectionId((prev) =>
+          loaded.some((s) => s.id === prev) ? prev : NO_SECTION_VALUE,
+        );
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, selectedProjectId]);
 
   const handleSubmit = async (closeAfter: boolean) => {
     setError(null);
@@ -74,6 +113,10 @@ export function QuickAddTask() {
       return;
     }
 
+    const projectId = selectedProjectId === INBOX_VALUE ? null : selectedProjectId;
+    const sectionId =
+      projectId && selectedSectionId !== NO_SECTION_VALUE ? selectedSectionId : null;
+
     setIsSubmitting(true);
     try {
       await createTask({
@@ -82,6 +125,9 @@ export function QuickAddTask() {
         priority,
         dueDate: cleanDueDate,
         dueTime: cleanDueTime,
+        projectId,
+        sectionId,
+        labelIds: selectedLabelIds,
       });
 
       toast.success(`Added "${cleanTitle}"`);
@@ -92,6 +138,7 @@ export function QuickAddTask() {
         setTitle('');
         setDescription('');
         setDueTime('');
+        setSelectedLabelIds([]);
         titleInputRef.current?.focus();
       }
     } catch (err) {
@@ -112,7 +159,7 @@ export function QuickAddTask() {
         }
       }}
     >
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <div className="flex items-center gap-2 text-accent-primary">
             <PlusCircle className="h-5 w-5" />
@@ -172,6 +219,61 @@ export function QuickAddTask() {
             />
           </div>
 
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-content-secondary">
+                <FolderKanban className="h-3 w-3" />
+                Project
+              </span>
+              <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={INBOX_VALUE}>
+                    <span className="inline-flex items-center gap-2">
+                      <Inbox className="h-3.5 w-3.5 text-content-secondary" />
+                      Inbox
+                    </span>
+                  </SelectItem>
+                  {projects.map((project) => (
+                    <SelectItem key={project.id} value={project.id}>
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          className="h-2 w-2 rounded-xs shrink-0"
+                          style={{backgroundColor: project.color}}
+                        />
+                        {project.name}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {selectedProjectId !== INBOX_VALUE && (
+              <div className="space-y-1.5">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-content-secondary">
+                  <Layers className="h-3 w-3" />
+                  Section
+                </span>
+                <Select value={selectedSectionId} onValueChange={setSelectedSectionId}>
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_SECTION_VALUE}>Unsectioned</SelectItem>
+                    {sections.map((section) => (
+                      <SelectItem key={section.id} value={section.id}>
+                        {section.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+          </div>
+
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-1.5">
               <span className="inline-flex items-center gap-1 text-xs font-medium text-content-secondary">
@@ -229,6 +331,15 @@ export function QuickAddTask() {
             </div>
           </div>
 
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-content-secondary">Labels</span>
+            <LabelMultiSelect
+              selectedLabelIds={selectedLabelIds}
+              onChange={setSelectedLabelIds}
+              compact
+            />
+          </div>
+
           {error && (
             <p className="rounded-md border border-status-danger/30 bg-status-danger-subtle px-3 py-2 text-xs text-status-danger">
               {error}
@@ -244,8 +355,11 @@ export function QuickAddTask() {
             <button
               type="button"
               onClick={() => {
+                const proj = selectedProjectId === INBOX_VALUE ? null : selectedProjectId;
+                const sec =
+                  proj && selectedSectionId !== NO_SECTION_VALUE ? selectedSectionId : null;
                 closeQuickAdd();
-                openTaskEditor(null, defaultDueDate);
+                openTaskEditor(null, dueDate || defaultDueDate, proj, sec);
               }}
               className="text-xs font-medium text-accent-primary hover:text-accent-primary-hover cursor-pointer"
             >

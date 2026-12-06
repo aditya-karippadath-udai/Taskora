@@ -6,6 +6,8 @@ export type AppRouteId =
   | 'anytime'
   | 'completed'
   | 'projects'
+  | 'project_detail'
+  | 'labels'
   | 'favorites'
   | 'filters'
   | 'settings';

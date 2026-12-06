@@ -10,15 +10,19 @@ import {AddProjectModal} from '@/components/navigation/AddProjectModal';
 import {HelpModal} from '@/components/navigation/HelpModal';
 import {useKeyboardShortcuts} from '@/hooks/useKeyboardShortcuts';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
+import {useProjectStore} from '@/features/projects/stores/projectStore';
+import {useLabelStore} from '@/features/labels/stores/labelStore';
 
 export function AppShell() {
   useKeyboardShortcuts();
 
   const refreshAllViews = useTaskStore((state) => state.refreshAllViews);
+  const refreshProjects = useProjectStore((state) => state.refreshProjects);
+  const refreshLabels = useLabelStore((state) => state.refreshLabels);
 
   useEffect(() => {
-    void refreshAllViews();
-  }, [refreshAllViews]);
+    void Promise.all([refreshAllViews(), refreshProjects(), refreshLabels()]);
+  }, [refreshAllViews, refreshProjects, refreshLabels]);
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-surface-main text-content-main">

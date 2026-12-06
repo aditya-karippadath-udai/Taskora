@@ -15,6 +15,8 @@ export function TaskEditor() {
   const isOpen = useUIStore((state) => state.isTaskEditorOpen);
   const editingTask = useUIStore((state) => state.editingTask);
   const defaultDueDate = useUIStore((state) => state.taskEditorDefaultDueDate);
+  const defaultProjectId = useUIStore((state) => state.taskEditorDefaultProjectId);
+  const defaultSectionId = useUIStore((state) => state.taskEditorDefaultSectionId);
   const closeTaskEditor = useUIStore((state) => state.closeTaskEditor);
 
   const createTask = useTaskStore((state) => state.createTask);
@@ -35,16 +37,20 @@ export function TaskEditor() {
           <DialogTitle>{editingTask ? 'Edit Task' : 'Create Detailed Task'}</DialogTitle>
           <DialogDescription>
             {editingTask
-              ? 'Modify task metadata, scheduling, and subtasks. Changes persist immediately in local storage.'
-              : 'Configure scheduling, duration, priority, favorite status, and initial subtasks.'}
+              ? 'Modify task metadata, scheduling, project assignment, labels, and subtasks.'
+              : 'Configure scheduling, project organization, labels, priority, and initial subtasks.'}
           </DialogDescription>
         </DialogHeader>
 
         <div className="mt-3">
           <TaskForm
-            key={editingTask?.id ?? `new-${defaultDueDate ?? 'none'}`}
+            key={
+              editingTask?.id ?? `new-${defaultDueDate ?? 'none'}-${defaultProjectId ?? 'inbox'}`
+            }
             initialTask={editingTask}
             defaultDueDate={defaultDueDate}
+            defaultProjectId={defaultProjectId}
+            defaultSectionId={defaultSectionId}
             onSaveCreate={async (input) => {
               const created = await createTask(input);
               toast.success(`Created "${created.title}"`);

@@ -43,6 +43,20 @@ export const taskService = {
     return invoke<Task[]>('get_inbox_tasks');
   },
 
+  async getProjectTasks(projectId: string): Promise<Task[]> {
+    if (!isTauriRuntime()) {
+      return webTaskStorage.getProjectTasks(projectId);
+    }
+    return invoke<Task[]>('get_project_tasks', {projectId});
+  },
+
+  async getSectionTasks(sectionId: string): Promise<Task[]> {
+    if (!isTauriRuntime()) {
+      return webTaskStorage.getSectionTasks(sectionId);
+    }
+    return invoke<Task[]>('get_section_tasks', {sectionId});
+  },
+
   async getTodayTasks(): Promise<TodayTasksResponse> {
     const todayDate = getLocalTodayYmd();
     if (!isTauriRuntime()) {
@@ -77,6 +91,24 @@ export const taskService = {
       return webTaskStorage.updateTask(input);
     }
     return invoke<Task>('update_task', {input});
+  },
+
+  async moveTaskToProject(
+    taskId: string,
+    projectId: string | null,
+    sectionId: string | null = null,
+  ): Promise<Task> {
+    if (!isTauriRuntime()) {
+      return webTaskStorage.moveTaskToProject(taskId, projectId, sectionId);
+    }
+    return invoke<Task>('move_task_to_project', {taskId, projectId, sectionId});
+  },
+
+  async moveTaskToSection(taskId: string, sectionId: string | null): Promise<Task> {
+    if (!isTauriRuntime()) {
+      return webTaskStorage.moveTaskToSection(taskId, sectionId);
+    }
+    return invoke<Task>('move_task_to_section', {taskId, sectionId});
   },
 
   async deleteTask(id: string): Promise<void> {

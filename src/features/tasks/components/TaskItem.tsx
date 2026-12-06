@@ -9,6 +9,8 @@ import {
   TaskContextMenuWrapper,
   type TaskMenuHandlers,
 } from '@/features/tasks/components/TaskMenu';
+import {LabelBadge} from '@/features/labels/components/LabelBadge';
+import {useProjectStore} from '@/features/projects/stores/projectStore';
 import type {Task, TaskPriority} from '@/features/tasks/types/task';
 import {
   formatDueDateLabel,
@@ -21,6 +23,7 @@ export interface TaskItemProps {
   task: Task;
   isSelected: boolean;
   canDrag?: boolean;
+  showProjectContext?: boolean;
   highlightQuery?: string;
   onSelect: (task: Task) => void;
   onToggleComplete: (task: Task) => void;
@@ -55,6 +58,7 @@ export function TaskItem({
   task,
   isSelected,
   canDrag = false,
+  showProjectContext = true,
   highlightQuery,
   onSelect,
   onToggleComplete,
@@ -67,6 +71,12 @@ export function TaskItem({
     disabled: !canDrag,
   });
 
+  const projects = useProjectStore((state) => state.projects);
+  const project =
+    showProjectContext && task.projectId
+      ? projects.find((p) => p.id === task.projectId)
+      : undefined;
+
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
@@ -77,6 +87,14 @@ export function TaskItem({
   const dueToday = isTaskDueToday(task);
   const dueLabel = formatDueDateLabel(task.dueDate, task.dueTime);
   const durationLabel = formatDurationLabel(task.estimatedDuration);
+  const labels = task.labels ?? [];
+
+  const hasMetaRow =
+    Boolean(dueLabel) ||
+    Boolean(durationLabel) ||
+    task.subtaskCount > 0 ||
+    Boolean(project) ||
+    labels.length > 0;
 
   return (
     <TaskContextMenuWrapper task={task} handlers={menuHandlers}>
@@ -135,8 +153,8 @@ export function TaskItem({
             </p>
           )}
 
-          {(dueLabel || durationLabel || task.subtaskCount > 0) && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-content-muted">
+          {hasMetaRow && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-xs text-content-muted">
               {dueLabel && (
                 <span
                   className={cn(
@@ -164,6 +182,25 @@ export function TaskItem({
                     {task.completedSubtaskCount}/{task.subtaskCount}
                   </span>
                 </span>
+              )}
+
+              {project && (
+                <span className="inline-flex items-center gap-1.5 text-content-secondary">
+                  <span
+                    className="h-2 w-2 rounded-xs shrink-0"
+                    style={{backgroundColor: project.color}}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate max-w-36">{project.name}</span>
+                </span>
+              )}
+
+              {labels.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  {labels.map((label) => (
+                    <LabelBadge key={label.id} label={label} size="xs" />
+                  ))}
+                </div>
               )}
             </div>
           )}

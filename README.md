@@ -23,6 +23,15 @@ Taskora is a standalone, local-first desktop productivity and task management wo
   - **Inbox**, **Today** (Overdue, Due Today, Completed Today), **Anytime** (unscheduled), **Upcoming**, and **Completed & Trash** (grouped by date, with Restore & Delete Forever).
   - **Quick Add (`Ctrl+N`)** with rapid multi-task entry, **Detailed Task Editor**, **Right Details Panel** with inline editing, nested subtasks, and activity history, plus **dnd-kit** drag-and-drop reordering, sorting, grouping, and priority filters.
 
+### Phase 3: Projects, Sections & Advanced Organization
+- **SQLite Migration v3 (`src-tauri/src/database/migrations.rs`)**:
+  - Added `projects`, `sections`, `labels`, `task_labels`, and `project_templates` tables with foreign keys, cascade cleanup, unique indexes, and 6 built-in workflow templates.
+- **Rust Backend Commands (`src-tauri/src/commands/`)**:
+  - `project_commands.rs`, `section_commands.rs`, `label_commands.rs`, and `template_commands.rs` supporting full Project CRUD, archiving/restore, project duplication (cloning sections, tasks, subtasks, and labels), Option A (`move_to_inbox`) & Option B (`soft_delete_tasks`) project deletion, section reordering, project statistics, and global label management.
+- **Project Views & Organization**:
+  - **List View** with collapsible sections and cross-section drag-and-drop, **Board View** (Kanban columns), and **Table View** with sortable headers and column toggles.
+  - **Project Details** (`/projects/:projectId`), **Projects Directory** (`/projects`), **Labels Workspace** (`/labels`), **Favorites** (`/favorites`), **Filters** (`/filters`), **Live Sidebar** with project reordering & context menus, and extended **Global Search (`Ctrl+K`)**.
+
 ---
 
 ## Development & Test Commands

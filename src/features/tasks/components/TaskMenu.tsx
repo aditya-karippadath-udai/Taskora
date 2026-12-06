@@ -4,6 +4,7 @@ import {
   Copy,
   Edit3,
   Eye,
+  FolderInput,
   MoreHorizontal,
   RotateCcw,
   Star,
@@ -31,6 +32,7 @@ export interface TaskMenuHandlers {
   onEdit: (task: Task) => void;
   onToggleComplete: (task: Task) => void;
   onToggleFavorite: (task: Task) => void;
+  onMoveTo?: (task: Task) => void;
   onDuplicate: (task: Task) => void;
   onDelete: (task: Task) => void;
 }
@@ -58,6 +60,12 @@ export function TaskContextMenuWrapper({
           <Edit3 className="h-4 w-4 text-content-secondary" />
           <span>Edit Task</span>
         </ContextMenuItem>
+        {handlers.onMoveTo && (
+          <ContextMenuItem onSelect={() => handlers.onMoveTo?.(task)}>
+            <FolderInput className="h-4 w-4 text-content-secondary" />
+            <span>Move to...</span>
+          </ContextMenuItem>
+        )}
         <ContextMenuItem onSelect={() => handlers.onToggleComplete(task)}>
           {isCompleted ? (
             <>
@@ -115,6 +123,12 @@ export function TaskActionsDropdown({task, handlers}: {task: Task; handlers: Tas
           <Edit3 className="h-4 w-4 text-content-secondary" />
           <span>Edit Task</span>
         </DropdownMenuItem>
+        {handlers.onMoveTo && (
+          <DropdownMenuItem onSelect={() => handlers.onMoveTo?.(task)}>
+            <FolderInput className="h-4 w-4 text-content-secondary" />
+            <span>Move to...</span>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={() => handlers.onToggleComplete(task)}>
           {isCompleted ? (
             <>

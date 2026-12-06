@@ -1,24 +1,47 @@
-import type {ReactNode} from 'react';
+import {useState, type ReactNode} from 'react';
 import {NavLink, useLocation, useNavigate} from 'react-router-dom';
 import {
+  DndContext,
+  PointerSensor,
+  KeyboardSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import {CSS} from '@dnd-kit/utilities';
+import {
+  Archive,
   CalendarDays,
   CalendarRange,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Folder,
+  Copy,
   FolderKanban,
+  GripVertical,
   HelpCircle,
   Inbox,
   Layers,
   LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
   Plus,
   Settings,
   SlidersHorizontal,
   Star,
+  Tag,
+  Trash2,
 } from 'lucide-react';
+import {toast} from 'sonner';
 import {cn} from '@/utils/cn';
 import {APP_NAME, APP_VERSION} from '@/utils/constants';
 import {TaskoraLogo} from '@/components/common/taskora-logo';
@@ -31,11 +54,14 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import {ProjectIcon} from '@/features/projects/components/ProjectIcon';
+import {DeleteProjectDialog} from '@/features/projects/components/DeleteProjectDialog';
+import type {DeleteProjectMode, Project} from '@/features/projects/types/project';
 import {useSidebarStore} from '@/stores/sidebarStore';
 import {useUIStore} from '@/stores/uiStore';
-import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
-import {DEMO_FAVORITE_FILTERS, DEMO_PROJECTS, DEMO_TODAY_TASKS} from '@/services/demoData';
+import {useProjectStore} from '@/features/projects/stores/projectStore';
+import {useLabelStore} from '@/features/labels/stores/labelStore';
 
 interface SidebarNavEntry {
   label: string;
@@ -79,6 +105,120 @@ function CollapsedTooltip({
   );
 }
 
+function SortableSidebarProjectItem({
+  project,
+  isActive,
+  onOpen,
+  onAddTask,
+  onEdit,
+  onToggleFavorite,
+  onDuplicate,
+  onArchive,
+  onDelete,
+}: {
+  project: Project;
+  isActive: boolean;
+  onOpen: () => void;
+  onAddTask: () => void;
+  onEdit: () => void;
+  onToggleFavorite: () => void;
+  onDuplicate: () => void;
+  onArchive: () => void;
+  onDelete: () => void;
+}) {
+  const {attributes, listeners, setNodeRef, transform, transition, isDragging} = useSortable({
+    id: project.id,
+  });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  const openCount = Math.max(0, project.taskCount - project.completedTaskCount);
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div
+          ref={setNodeRef}
+          style={style}
+          className={cn('group flex items-center rounded-md', isDragging && 'opacity-60')}
+        >
+          <button
+            type="button"
+            aria-label={`Reorder ${project.name}`}
+            className="hidden shrink-0 cursor-grab rounded p-0.5 text-content-muted opacity-0 transition-opacity group-hover:opacity-100 active:cursor-grabbing sm:inline-flex"
+            {...attributes}
+            {...listeners}
+          >
+            <GripVertical className="h-3 w-3" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpen}
+            className={cn(
+              'flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors cursor-pointer',
+              isActive
+                ? 'bg-surface-active text-accent-primary font-medium'
+                : 'text-content-secondary hover:bg-surface-hover hover:text-content-main',
+            )}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <ProjectIcon icon={project.icon} color={project.color} className="h-3.5 w-3.5" />
+              <span className="truncate">{project.name}</span>
+            </span>
+            {openCount > 0 && (
+              <span className="font-mono text-xs text-content-muted tabular-nums shrink-0">
+                {openCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </ContextMenuTrigger>
+
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={onOpen}>
+          <FolderKanban className="h-4 w-4 text-content-secondary" />
+          Open Project
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={onAddTask}>
+          <Plus className="h-4 w-4 text-content-secondary" />
+          Add Task
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={onEdit}>
+          <Pencil className="h-4 w-4 text-content-secondary" />
+          Edit Project
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={onToggleFavorite}>
+          <Star
+            className="h-4 w-4 text-status-warning"
+            fill={project.isFavorite ? 'currentColor' : 'none'}
+          />
+          {project.isFavorite ? 'Remove from Favorites' : 'Pin to Favorites'}
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={onDuplicate}>
+          <Copy className="h-4 w-4 text-content-secondary" />
+          Duplicate Project
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={onArchive}>
+          <Archive className="h-4 w-4 text-content-secondary" />
+          Archive Project
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          className="text-status-danger focus:text-status-danger"
+          onSelect={onDelete}
+        >
+          <Trash2 className="h-4 w-4" />
+          Delete Project
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
 export function Sidebar() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -94,7 +234,6 @@ export function Sidebar() {
   const openAddProject = useUIStore((state) => state.openAddProject);
   const openHelp = useUIStore((state) => state.openHelp);
   const compactMode = useUIStore((state) => state.compactMode);
-  const openDetailsPanel = useDetailsPanelStore((state) => state.openPanel);
 
   const inboxCount = useTaskStore((state) => state.inboxTasks.length);
   const todayCount = useTaskStore(
@@ -103,6 +242,23 @@ export function Sidebar() {
   const anytimeCount = useTaskStore((state) => state.anytimeTasks.length);
   const completedCount = useTaskStore((state) => state.completedTasks.length);
 
+  const projects = useProjectStore((state) => state.projects);
+  const favoriteProjects = useProjectStore((state) => state.favoriteProjects);
+  const updateProject = useProjectStore((state) => state.updateProject);
+  const duplicateProject = useProjectStore((state) => state.duplicateProject);
+  const archiveProject = useProjectStore((state) => state.archiveProject);
+  const deleteProject = useProjectStore((state) => state.deleteProject);
+  const reorderProjects = useProjectStore((state) => state.reorderProjects);
+
+  const labels = useLabelStore((state) => state.labels);
+
+  const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, {activationConstraint: {distance: 6}}),
+    useSensor(KeyboardSensor, {coordinateGetter: sortableKeyboardCoordinates}),
+  );
+
   const navCounts: Record<string, number | undefined> = {
     '/inbox': inboxCount,
     '/today': todayCount,
@@ -110,7 +266,57 @@ export function Sidebar() {
     '/completed': completedCount,
   };
 
-  const favoriteProjects = DEMO_PROJECTS.filter((project) => project.isFavorite);
+  const handleDragEndProjects = async (event: DragEndEvent) => {
+    const {active, over} = event;
+    if (!over || active.id === over.id) {
+      return;
+    }
+    const oldIdx = projects.findIndex((p) => p.id === active.id);
+    const newIdx = projects.findIndex((p) => p.id === over.id);
+    if (oldIdx === -1 || newIdx === -1) {
+      return;
+    }
+    const reordered = arrayMove(projects, oldIdx, newIdx).map((p) => p.id);
+    try {
+      await reorderProjects(reordered);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to save project order.');
+    }
+  };
+
+  const handleDuplicate = async (project: Project) => {
+    try {
+      const copy = await duplicateProject(project.id);
+      toast.success(`Duplicated "${project.name}"`);
+      navigate(`/projects/${copy.id}`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to duplicate project.');
+    }
+  };
+
+  const handleArchive = async (project: Project) => {
+    try {
+      await archiveProject(project.id);
+      toast.success(`Archived "${project.name}"`);
+      if (location.pathname === `/projects/${project.id}`) {
+        navigate('/projects');
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to archive project.');
+    }
+  };
+
+  const handleDeleteConfirm = async (project: Project, mode: DeleteProjectMode) => {
+    await deleteProject(project.id, mode);
+    toast.success(
+      mode === 'move_to_inbox'
+        ? `Deleted "${project.name}" and moved tasks to Inbox`
+        : `Deleted "${project.name}" and moved tasks to Trash`,
+    );
+    if (location.pathname === `/projects/${project.id}`) {
+      navigate('/projects');
+    }
+  };
 
   return (
     <aside
@@ -234,7 +440,7 @@ export function Sidebar() {
         })}
       </nav>
 
-      {/* Scrollable Favorites & Projects Region */}
+      {/* Scrollable Favorites, Projects & Labels Region */}
       <div className="mt-2 flex-1 overflow-y-auto px-2.5 py-2 space-y-4 border-t border-border-subtle">
         {/* Favorites Section */}
         <div>
@@ -278,38 +484,41 @@ export function Sidebar() {
 
               {isFavoritesExpanded && (
                 <div className="mt-1 space-y-0.5">
-                  {favoriteProjects.map((project) => (
-                    <button
-                      key={`fav-${project.id}`}
-                      type="button"
-                      onClick={() => navigate('/projects')}
-                      className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-content-secondary hover:bg-surface-hover hover:text-content-main transition-colors cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-xs"
-                          style={{backgroundColor: project.color}}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate">{project.name}</span>
-                      </span>
-                      <span className="font-mono text-xs text-content-muted tabular-nums">
-                        {project.sampleTaskCount}
-                      </span>
-                    </button>
-                  ))}
-
-                  {DEMO_FAVORITE_FILTERS.map((filter) => (
-                    <button
-                      key={filter.id}
-                      type="button"
-                      onClick={() => navigate('/filters')}
-                      className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-content-secondary hover:bg-surface-hover hover:text-content-main transition-colors cursor-pointer"
-                    >
-                      <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-content-muted" />
-                      <span className="truncate">{filter.name}</span>
-                    </button>
-                  ))}
+                  {favoriteProjects.length === 0 ? (
+                    <p className="px-2.5 py-1 text-xs text-content-muted">No favorite projects</p>
+                  ) : (
+                    favoriteProjects.map((project) => {
+                      const openCount = Math.max(0, project.taskCount - project.completedTaskCount);
+                      const isActive = location.pathname === `/projects/${project.id}`;
+                      return (
+                        <button
+                          key={`fav-${project.id}`}
+                          type="button"
+                          onClick={() => navigate(`/projects/${project.id}`)}
+                          className={cn(
+                            'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors cursor-pointer',
+                            isActive
+                              ? 'bg-surface-active text-accent-primary font-medium'
+                              : 'text-content-secondary hover:bg-surface-hover hover:text-content-main',
+                          )}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <ProjectIcon
+                              icon={project.icon}
+                              color={project.color}
+                              className="h-3.5 w-3.5"
+                            />
+                            <span className="truncate">{project.name}</span>
+                          </span>
+                          {openCount > 0 && (
+                            <span className="font-mono text-xs text-content-muted tabular-nums shrink-0">
+                              {openCount}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               )}
             </>
@@ -325,7 +534,7 @@ export function Sidebar() {
                   to="/projects"
                   className={cn(
                     'flex items-center justify-center rounded-md p-2 transition-colors',
-                    location.pathname === '/projects'
+                    location.pathname.startsWith('/projects')
                       ? 'bg-surface-active text-accent-primary'
                       : 'text-content-secondary hover:bg-surface-hover hover:text-content-main',
                   )}
@@ -334,7 +543,21 @@ export function Sidebar() {
                 </NavLink>
               </CollapsedTooltip>
 
-              <CollapsedTooltip enabled label="Filters & Labels">
+              <CollapsedTooltip enabled label="Labels">
+                <NavLink
+                  to="/labels"
+                  className={cn(
+                    'flex items-center justify-center rounded-md p-2 transition-colors',
+                    location.pathname === '/labels'
+                      ? 'bg-surface-active text-accent-primary'
+                      : 'text-content-secondary hover:bg-surface-hover hover:text-content-main',
+                  )}
+                >
+                  <Tag className="h-4 w-4" />
+                </NavLink>
+              </CollapsedTooltip>
+
+              <CollapsedTooltip enabled label="Filters">
                 <NavLink
                   to="/filters"
                   className={cn(
@@ -364,68 +587,103 @@ export function Sidebar() {
                   <span>Projects</span>
                 </button>
 
-                <IconButton label="Add Project" size="sm" onClick={openAddProject}>
-                  <Plus className="h-3.5 w-3.5" />
-                </IconButton>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => navigate('/projects')}
+                    className="text-xs text-content-muted hover:text-content-main transition-colors cursor-pointer px-1"
+                  >
+                    All
+                  </button>
+                  <IconButton label="Add Project" size="sm" onClick={() => openAddProject()}>
+                    <Plus className="h-3.5 w-3.5" />
+                  </IconButton>
+                </div>
               </div>
 
               {isProjectsExpanded && (
                 <div className="mt-1 space-y-0.5">
-                  {DEMO_PROJECTS.map((project) => (
-                    <ContextMenu key={project.id}>
-                      <ContextMenuTrigger asChild>
-                        <button
-                          type="button"
-                          onClick={() => navigate('/projects')}
-                          className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-content-secondary hover:bg-surface-hover hover:text-content-main transition-colors cursor-pointer"
-                        >
-                          <span className="flex items-center gap-2.5 min-w-0">
-                            <Folder
-                              className="h-4 w-4 shrink-0"
-                              style={{color: project.color}}
-                              aria-hidden="true"
+                  {projects.length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => openAddProject()}
+                      className="flex w-full items-center gap-2 rounded-md border border-dashed border-border-default px-2.5 py-2 text-xs text-content-muted hover:border-accent-primary hover:text-content-main transition-colors cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Create your first project
+                    </button>
+                  ) : (
+                    <DndContext
+                      sensors={sensors}
+                      collisionDetection={closestCenter}
+                      onDragEnd={(event) => void handleDragEndProjects(event)}
+                    >
+                      <SortableContext
+                        items={projects.map((p) => p.id)}
+                        strategy={verticalListSortingStrategy}
+                      >
+                        <div className="space-y-0.5">
+                          {projects.map((project) => (
+                            <SortableSidebarProjectItem
+                              key={project.id}
+                              project={project}
+                              isActive={location.pathname === `/projects/${project.id}`}
+                              onOpen={() => navigate(`/projects/${project.id}`)}
+                              onAddTask={() => openQuickAdd(null, project.id)}
+                              onEdit={() => openAddProject({editingProject: project})}
+                              onToggleFavorite={() =>
+                                void updateProject({
+                                  id: project.id,
+                                  isFavorite: !project.isFavorite,
+                                })
+                              }
+                              onDuplicate={() => void handleDuplicate(project)}
+                              onArchive={() => void handleArchive(project)}
+                              onDelete={() => setDeleteTarget(project)}
                             />
-                            <span className="truncate">{project.name}</span>
-                          </span>
-                          <span className="font-mono text-xs text-content-muted tabular-nums">
-                            {project.sampleTaskCount}
-                          </span>
-                        </button>
-                      </ContextMenuTrigger>
-                      <ContextMenuContent>
-                        <ContextMenuItem onSelect={() => navigate('/projects')}>
-                          Open Projects View
-                        </ContextMenuItem>
-                        <ContextMenuItem
-                          onSelect={() => {
-                            const sample = DEMO_TODAY_TASKS[0];
-                            openDetailsPanel(sample);
-                          }}
-                        >
-                          Preview Details Panel
-                        </ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem onSelect={openAddProject}>
-                          Add Project (Phase 2)
-                        </ContextMenuItem>
-                      </ContextMenuContent>
-                    </ContextMenu>
-                  ))}
-
-                  <NavLink
-                    to="/filters"
-                    className={cn(
-                      'mt-2 flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors whitespace-nowrap',
-                      location.pathname === '/filters'
-                        ? 'bg-surface-active text-accent-primary'
-                        : 'text-content-secondary hover:bg-surface-hover hover:text-content-main',
-                    )}
-                  >
-                    <SlidersHorizontal className="h-4 w-4 shrink-0" />
-                    <span>Filters & Labels</span>
-                  </NavLink>
+                          ))}
+                        </div>
+                      </SortableContext>
+                    </DndContext>
+                  )}
                 </div>
               )}
+
+              {/* Labels & Filters Links */}
+              <div className="mt-3 space-y-0.5 border-t border-border-subtle pt-2.5">
+                <NavLink
+                  to="/labels"
+                  className={cn(
+                    'flex items-center justify-between rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors whitespace-nowrap',
+                    location.pathname === '/labels'
+                      ? 'bg-surface-active text-accent-primary'
+                      : 'text-content-secondary hover:bg-surface-hover hover:text-content-main',
+                  )}
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Tag className="h-4 w-4 shrink-0" />
+                    <span>Labels</span>
+                  </span>
+                  {labels.length > 0 && (
+                    <span className="font-mono text-xs text-content-muted tabular-nums">
+                      {labels.length}
+                    </span>
+                  )}
+                </NavLink>
+
+                <NavLink
+                  to="/filters"
+                  className={cn(
+                    'flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors whitespace-nowrap',
+                    location.pathname === '/filters'
+                      ? 'bg-surface-active text-accent-primary'
+                      : 'text-content-secondary hover:bg-surface-hover hover:text-content-main',
+                  )}
+                >
+                  <SlidersHorizontal className="h-4 w-4 shrink-0" />
+                  <span>Filters</span>
+                </NavLink>
+              </div>
             </>
           )}
         </div>
@@ -472,6 +730,17 @@ export function Sidebar() {
           </div>
         )}
       </div>
+
+      <DeleteProjectDialog
+        project={deleteTarget}
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteTarget(null);
+          }
+        }}
+        onConfirm={handleDeleteConfirm}
+      />
     </aside>
   );
 }

@@ -15,6 +15,8 @@ import type {
   UpdateTaskInput,
 } from '@/features/tasks/types/task';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
+import {useProjectStore} from '@/features/projects/stores/projectStore';
+import {useLabelStore} from '@/features/labels/stores/labelStore';
 
 interface TaskStoreState {
   allTasks: Task[];
@@ -23,6 +25,7 @@ interface TaskStoreState {
   anytimeTasks: Task[];
   completedTasks: Task[];
   deletedTasks: Task[];
+  projectTasksByProject: Record<string, Task[]>;
   subtasksByParent: Record<string, Task[]>;
   activityByTask: Record<string, TaskActivity[]>;
   isLoading: boolean;
@@ -40,11 +43,18 @@ interface TaskStoreState {
   setPriorityFilter: (filter: PriorityFilter) => void;
 
   refreshAllViews: () => Promise<void>;
+  loadProjectTasks: (projectId: string) => Promise<Task[]>;
   loadSubtasks: (parentTaskId: string) => Promise<Task[]>;
   loadTaskActivity: (taskId: string) => Promise<TaskActivity[]>;
 
   createTask: (input: CreateTaskInput) => Promise<Task>;
   updateTask: (input: UpdateTaskInput) => Promise<Task>;
+  moveTaskToProject: (
+    taskId: string,
+    projectId: string | null,
+    sectionId?: string | null,
+  ) => Promise<Task>;
+  moveTaskToSection: (taskId: string, sectionId: string | null) => Promise<Task>;
   deleteTask: (id: string) => Promise<void>;
   restoreTask: (id: string) => Promise<Task>;
   permanentlyDeleteTask: (id: string) => Promise<void>;
@@ -68,6 +78,36 @@ function getErrorMessage(error: unknown): string {
   return 'An unexpected error occurred while managing tasks.';
 }
 
+async function syncLoadedProjectsAndLabels(projectIds: (string | null | undefined)[]) {
+  const projectStore = useProjectStore.getState();
+  const labelStore = useLabelStore.getState();
+
+  const uniqueProjects = new Set<string>();
+  for (const id of projectIds) {
+    if (id) {
+      uniqueProjects.add(id);
+    }
+  }
+  Object.keys(useTaskStore.getState().projectTasksByProject).forEach((id) =>
+    uniqueProjects.add(id),
+  );
+
+  await Promise.all([
+    projectStore.refreshProjects(),
+    labelStore.refreshLabels(),
+    ...Array.from(uniqueProjects).map(async (projectId) => {
+      try {
+        await Promise.all([
+          useTaskStore.getState().loadProjectTasks(projectId),
+          projectStore.loadProjectDetails(projectId),
+        ]);
+      } catch {
+        // Project may have been deleted; ignore cleanup error
+      }
+    }),
+  ]);
+}
+
 export const useTaskStore = create<TaskStoreState>((set, get) => ({
   allTasks: [],
   inboxTasks: [],
@@ -75,6 +115,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
   anytimeTasks: [],
   completedTasks: [],
   deletedTasks: [],
+  projectTasksByProject: {},
   subtasksByParent: {},
   activityByTask: {},
   isLoading: false,
@@ -137,6 +178,17 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     }
   },
 
+  loadProjectTasks: async (projectId) => {
+    const tasks = await taskService.getProjectTasks(projectId);
+    set((state) => ({
+      projectTasksByProject: {
+        ...state.projectTasksByProject,
+        [projectId]: tasks,
+      },
+    }));
+    return tasks;
+  },
+
   loadSubtasks: async (parentTaskId) => {
     const children = await taskService.getSubtasks(parentTaskId);
     set((state) => ({
@@ -165,17 +217,37 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     if (created.parentTaskId) {
       await get().loadSubtasks(created.parentTaskId);
     }
+    await syncLoadedProjectsAndLabels([created.projectId]);
     return created;
   },
 
   updateTask: async (input) => {
+    const prev = await taskService.getTask(input.id).catch(() => null);
     const updated = await taskService.updateTask(input);
     await get().refreshAllViews();
     if (updated.parentTaskId) {
       await get().loadSubtasks(updated.parentTaskId);
     }
     await get().loadTaskActivity(updated.id);
+    await syncLoadedProjectsAndLabels([prev?.projectId, updated.projectId]);
     return updated;
+  },
+
+  moveTaskToProject: async (taskId, projectId, sectionId = null) => {
+    const prev = await taskService.getTask(taskId).catch(() => null);
+    const moved = await taskService.moveTaskToProject(taskId, projectId, sectionId);
+    await get().refreshAllViews();
+    await get().loadTaskActivity(moved.id);
+    await syncLoadedProjectsAndLabels([prev?.projectId, moved.projectId]);
+    return moved;
+  },
+
+  moveTaskToSection: async (taskId, sectionId) => {
+    const moved = await taskService.moveTaskToSection(taskId, sectionId);
+    await get().refreshAllViews();
+    await get().loadTaskActivity(moved.id);
+    await syncLoadedProjectsAndLabels([moved.projectId]);
+    return moved;
   },
 
   deleteTask: async (id) => {
@@ -185,6 +257,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     if (existing?.parentTaskId) {
       await get().loadSubtasks(existing.parentTaskId);
     }
+    await syncLoadedProjectsAndLabels([existing?.projectId]);
   },
 
   restoreTask: async (id) => {
@@ -193,12 +266,14 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     if (restored.parentTaskId) {
       await get().loadSubtasks(restored.parentTaskId);
     }
+    await syncLoadedProjectsAndLabels([restored.projectId]);
     return restored;
   },
 
   permanentlyDeleteTask: async (id) => {
     await taskService.permanentlyDeleteTask(id);
     await get().refreshAllViews();
+    await syncLoadedProjectsAndLabels([]);
   },
 
   completeTask: async (id) => {
@@ -208,6 +283,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
       await get().loadSubtasks(completed.parentTaskId);
     }
     await get().loadTaskActivity(completed.id);
+    await syncLoadedProjectsAndLabels([completed.projectId]);
     return completed;
   },
 
@@ -218,12 +294,14 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
       await get().loadSubtasks(reopened.parentTaskId);
     }
     await get().loadTaskActivity(reopened.id);
+    await syncLoadedProjectsAndLabels([reopened.projectId]);
     return reopened;
   },
 
   duplicateTask: async (id) => {
     const duplicated = await taskService.duplicateTask(id);
     await get().refreshAllViews();
+    await syncLoadedProjectsAndLabels([duplicated.projectId]);
     return duplicated;
   },
 
@@ -248,6 +326,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
       await get().loadSubtasks(parentTaskId);
     }
     await get().refreshAllViews();
+    await syncLoadedProjectsAndLabels([]);
   },
 
   searchTasks: async (query) => {

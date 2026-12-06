@@ -17,112 +17,21 @@ import {
   validateTaskTitle,
   validateTimeString,
 } from '@/features/tasks/utils/taskValidation';
-
-const TASKS_STORAGE_KEY = 'taskora-web-tasks-v1';
-const ACTIVITY_STORAGE_KEY = 'taskora-web-activity-v1';
-
-function getStorage(): Storage | null {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return null;
-  }
-  return window.localStorage;
-}
-
-function readTasks(): Task[] {
-  const storage = getStorage();
-  if (!storage) {
-    return [];
-  }
-  try {
-    const raw = storage.getItem(TASKS_STORAGE_KEY);
-    if (!raw) {
-      return [];
-    }
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as Task[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeTasks(tasks: Task[]): void {
-  const storage = getStorage();
-  if (!storage) {
-    return;
-  }
-  storage.setItem(TASKS_STORAGE_KEY, JSON.stringify(tasks));
-}
-
-function readActivities(): TaskActivity[] {
-  const storage = getStorage();
-  if (!storage) {
-    return [];
-  }
-  try {
-    const raw = storage.getItem(ACTIVITY_STORAGE_KEY);
-    if (!raw) {
-      return [];
-    }
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as TaskActivity[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeActivities(items: TaskActivity[]): void {
-  const storage = getStorage();
-  if (!storage) {
-    return;
-  }
-  storage.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify(items));
-}
-
-function addActivity(
-  taskId: string,
-  eventType: string,
-  eventDescription: string,
-  timestamp: string,
-): void {
-  const activities = readActivities();
-  activities.unshift({
-    id: crypto.randomUUID(),
-    taskId,
-    eventType,
-    eventDescription,
-    timestamp,
-  });
-  writeActivities(activities);
-}
-
-function withSubtaskCounts(tasks: Task[], target: Task): Task {
-  const children = tasks.filter(
-    (item) => item.parentTaskId === target.id && item.deletedAt === null,
-  );
-  return {
-    ...target,
-    subtaskCount: children.length,
-    completedSubtaskCount: children.filter((item) => item.status === 'completed').length,
-  };
-}
-
-function collectDescendantIds(tasks: Task[], rootId: string): string[] {
-  const result: string[] = [];
-  const queue = [rootId];
-  const visited = new Set<string>();
-
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    for (const item of tasks) {
-      if (item.parentTaskId === current && !visited.has(item.id)) {
-        visited.add(item.id);
-        result.push(item.id);
-        queue.push(item.id);
-      }
-    }
-  }
-  return result;
-}
+import {
+  addActivity,
+  collectDescendantIds,
+  hydrateTask,
+  readActivities,
+  readLabels,
+  readProjects,
+  readSections,
+  readTaskLabelLinks,
+  readTasks,
+  validateProjectAndSectionScope,
+  writeActivities,
+  writeTaskLabelLinks,
+  writeTasks,
+} from '@/services/webStorageCore';
 
 function validateParentRelation(tasks: Task[], taskId: string | null, parentId: string): void {
   if (taskId && taskId === parentId) {
@@ -148,6 +57,31 @@ function validateParentRelation(tasks: Task[], taskId: string | null, parentId: 
   }
 }
 
+function syncTaskLabelsWeb(taskId: string, labelIds: string[], now: string): void {
+  const labels = readLabels();
+  const labelSet = new Set(labels.map((l) => l.id));
+  const cleanIds: string[] = [];
+  for (const rawId of labelIds) {
+    const trimmed = rawId.trim();
+    if (!trimmed) {
+      continue;
+    }
+    if (!labelSet.has(trimmed)) {
+      throw new Error('Selected label not found.');
+    }
+    if (!cleanIds.includes(trimmed)) {
+      cleanIds.push(trimmed);
+    }
+  }
+
+  const remaining = readTaskLabelLinks().filter((link) => link.taskId !== taskId);
+  const nextLinks = [
+    ...remaining,
+    ...cleanIds.map((labelId) => ({taskId, labelId, createdAt: now})),
+  ];
+  writeTaskLabelLinks(nextLinks);
+}
+
 export const webTaskStorage = {
   createTask(input: CreateTaskInput): Task {
     const tasks = readTasks();
@@ -159,9 +93,21 @@ export const webTaskStorage = {
     const estimatedDuration = validateDuration(input.estimatedDuration);
     const parentTaskId = input.parentTaskId?.trim() || null;
 
+    let projectId = input.projectId?.trim() || null;
+    let sectionId = input.sectionId?.trim() || null;
+
     if (parentTaskId) {
       validateParentRelation(tasks, null, parentTaskId);
+      if (!projectId) {
+        const parent = tasks.find((t) => t.id === parentTaskId);
+        if (parent) {
+          projectId = parent.projectId;
+          sectionId = parent.sectionId;
+        }
+      }
     }
+
+    validateProjectAndSectionScope(projectId, sectionId);
 
     const siblings = tasks.filter((t) => t.parentTaskId === parentTaskId && t.deletedAt === null);
     const nextPos = siblings.length > 0 ? Math.max(...siblings.map((s) => s.position)) + 1 : 0;
@@ -179,8 +125,8 @@ export const webTaskStorage = {
       estimatedDuration,
       actualDuration: 0,
       parentTaskId,
-      projectId: input.projectId?.trim() || null,
-      sectionId: input.sectionId?.trim() || null,
+      projectId,
+      sectionId,
       position: nextPos,
       isFavorite: Boolean(input.isFavorite),
       isArchived: false,
@@ -190,10 +136,15 @@ export const webTaskStorage = {
       deletedAt: null,
       subtaskCount: 0,
       completedSubtaskCount: 0,
+      labels: [],
     };
 
     tasks.push(newTask);
     addActivity(newTask.id, 'created', `Created task "${newTask.title}"`, now);
+
+    if (input.labelIds) {
+      syncTaskLabelsWeb(newTask.id, input.labelIds, now);
+    }
 
     if (input.subtasks && input.subtasks.length > 0) {
       input.subtasks.forEach((rawSub, index) => {
@@ -224,6 +175,7 @@ export const webTaskStorage = {
           deletedAt: null,
           subtaskCount: 0,
           completedSubtaskCount: 0,
+          labels: [],
         };
         tasks.push(subTask);
         addActivity(subTask.id, 'created', `Created subtask "${subTask.title}"`, now);
@@ -231,7 +183,7 @@ export const webTaskStorage = {
     }
 
     writeTasks(tasks);
-    return withSubtaskCounts(tasks, newTask);
+    return hydrateTask(tasks, newTask);
   },
 
   getTask(id: string): Task {
@@ -240,19 +192,23 @@ export const webTaskStorage = {
     if (!found) {
       throw new Error('Task not found.');
     }
-    return withSubtaskCounts(tasks, found);
+    return hydrateTask(tasks, found);
   },
 
   getAllTasks(): Task[] {
     const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
     return tasks
       .filter((t) => t.deletedAt === null && t.parentTaskId === null)
       .sort((a, b) => a.position - b.position)
-      .map((t) => withSubtaskCounts(tasks, t));
+      .map((t) => hydrateTask(tasks, t, links, labels));
   },
 
   getInboxTasks(): Task[] {
     const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
     return tasks
       .filter(
         (t) =>
@@ -262,11 +218,42 @@ export const webTaskStorage = {
           t.status === 'todo',
       )
       .sort((a, b) => a.position - b.position)
-      .map((t) => withSubtaskCounts(tasks, t));
+      .map((t) => hydrateTask(tasks, t, links, labels));
+  },
+
+  getProjectTasks(projectId: string): Task[] {
+    const projects = readProjects();
+    const project = projects.find((p) => p.id === projectId);
+    if (!project || project.deletedAt !== null) {
+      throw new Error('Project not found.');
+    }
+    const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
+    return tasks
+      .filter((t) => t.deletedAt === null && t.parentTaskId === null && t.projectId === projectId)
+      .sort((a, b) => a.position - b.position)
+      .map((t) => hydrateTask(tasks, t, links, labels));
+  },
+
+  getSectionTasks(sectionId: string): Task[] {
+    const sections = readSections();
+    if (!sections.some((s) => s.id === sectionId)) {
+      throw new Error('Section not found.');
+    }
+    const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
+    return tasks
+      .filter((t) => t.deletedAt === null && t.parentTaskId === null && t.sectionId === sectionId)
+      .sort((a, b) => a.position - b.position)
+      .map((t) => hydrateTask(tasks, t, links, labels));
   },
 
   getTodayTasks(todayOverride?: string): TodayTasksResponse {
     const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
     const todayYmd = todayOverride
       ? (validateDateString(todayOverride, 'Date') ?? getLocalTodayYmd())
       : getLocalTodayYmd();
@@ -276,12 +263,12 @@ export const webTaskStorage = {
     const overdue = roots
       .filter((t) => t.status === 'todo' && t.dueDate !== null && t.dueDate < todayYmd)
       .sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? '') || a.priority - b.priority)
-      .map((t) => withSubtaskCounts(tasks, t));
+      .map((t) => hydrateTask(tasks, t, links, labels));
 
     const dueToday = roots
       .filter((t) => t.status === 'todo' && t.dueDate === todayYmd)
       .sort((a, b) => a.priority - b.priority || a.position - b.position)
-      .map((t) => withSubtaskCounts(tasks, t));
+      .map((t) => hydrateTask(tasks, t, links, labels));
 
     const completedToday = roots
       .filter((t) => {
@@ -297,13 +284,15 @@ export const webTaskStorage = {
         return false;
       })
       .sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''))
-      .map((t) => withSubtaskCounts(tasks, t));
+      .map((t) => hydrateTask(tasks, t, links, labels));
 
     return {overdue, dueToday, completedToday};
   },
 
   getAnytimeTasks(): Task[] {
     const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
     return tasks
       .filter(
         (t) =>
@@ -313,19 +302,23 @@ export const webTaskStorage = {
           t.dueDate === null,
       )
       .sort((a, b) => a.position - b.position || a.priority - b.priority)
-      .map((t) => withSubtaskCounts(tasks, t));
+      .map((t) => hydrateTask(tasks, t, links, labels));
   },
 
   getCompletedTasks(): Task[] {
     const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
     return tasks
       .filter((t) => t.deletedAt === null && t.parentTaskId === null && t.status === 'completed')
       .sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''))
-      .map((t) => withSubtaskCounts(tasks, t));
+      .map((t) => hydrateTask(tasks, t, links, labels));
   },
 
   getDeletedTasks(): Task[] {
     const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
     return tasks
       .filter((t) => {
         if (t.deletedAt === null) {
@@ -338,7 +331,7 @@ export const webTaskStorage = {
         return !parent || parent.deletedAt === null;
       })
       .sort((a, b) => (b.deletedAt ?? '').localeCompare(a.deletedAt ?? ''))
-      .map((t) => withSubtaskCounts(tasks, t));
+      .map((t) => hydrateTask(tasks, t, links, labels));
   },
 
   updateTask(input: UpdateTaskInput): Task {
@@ -351,6 +344,7 @@ export const webTaskStorage = {
     const existing = {...tasks[index]};
     const prevPriority = existing.priority;
     const prevDueDate = existing.dueDate;
+    const prevProjectId = existing.projectId;
 
     if (input.title !== undefined) {
       existing.title = validateTaskTitle(input.title);
@@ -384,16 +378,41 @@ export const webTaskStorage = {
       existing.parentTaskId = normalized;
     }
     if (input.projectId !== undefined) {
-      existing.projectId = input.projectId?.trim() || null;
+      const nextProject = input.projectId?.trim() || null;
+      if (nextProject !== existing.projectId && input.sectionId === undefined) {
+        existing.sectionId = null;
+      }
+      existing.projectId = nextProject;
     }
     if (input.sectionId !== undefined) {
       existing.sectionId = input.sectionId?.trim() || null;
     }
 
+    validateProjectAndSectionScope(existing.projectId, existing.sectionId);
+
     const now = new Date().toISOString();
     existing.updatedAt = now;
-    tasks[index] = existing;
-    writeTasks(tasks);
+
+    let nextTasks = tasks.map((item, idx) => (idx === index ? existing : item));
+    if (existing.projectId !== prevProjectId) {
+      const descendants = new Set(collectDescendantIds(nextTasks, existing.id));
+      nextTasks = nextTasks.map((item) =>
+        descendants.has(item.id)
+          ? {
+              ...item,
+              projectId: existing.projectId,
+              sectionId: existing.sectionId,
+              updatedAt: now,
+            }
+          : item,
+      );
+    }
+
+    writeTasks(nextTasks);
+
+    if (input.labelIds !== undefined) {
+      syncTaskLabelsWeb(existing.id, input.labelIds, now);
+    }
 
     if (existing.priority !== prevPriority) {
       addActivity(
@@ -415,7 +434,70 @@ export const webTaskStorage = {
       addActivity(existing.id, 'updated', 'Updated task details', now);
     }
 
-    return withSubtaskCounts(tasks, existing);
+    return hydrateTask(nextTasks, existing);
+  },
+
+  moveTaskToProject(
+    taskId: string,
+    projectId: string | null,
+    sectionId: string | null = null,
+  ): Task {
+    const tasks = readTasks();
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target) {
+      throw new Error('Task not found.');
+    }
+    if (target.deletedAt !== null) {
+      throw new Error('Cannot move a deleted task. Restore it first.');
+    }
+
+    const nextProjectId = projectId?.trim() || null;
+    const nextSectionId = nextProjectId ? sectionId?.trim() || null : null;
+    validateProjectAndSectionScope(nextProjectId, nextSectionId);
+
+    const treeIds = new Set([taskId, ...collectDescendantIds(tasks, taskId)]);
+    const now = new Date().toISOString();
+
+    const updated = tasks.map((t) =>
+      treeIds.has(t.id)
+        ? {...t, projectId: nextProjectId, sectionId: nextSectionId, updatedAt: now}
+        : t,
+    );
+    writeTasks(updated);
+
+    const destName = nextProjectId
+      ? (readProjects().find((p) => p.id === nextProjectId)?.name ?? 'Project')
+      : 'Inbox';
+    addActivity(taskId, 'moved', `Moved task to ${destName}`, now);
+
+    const fresh = updated.find((t) => t.id === taskId)!;
+    return hydrateTask(updated, fresh);
+  },
+
+  moveTaskToSection(taskId: string, sectionId: string | null): Task {
+    const tasks = readTasks();
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target) {
+      throw new Error('Task not found.');
+    }
+    if (target.deletedAt !== null) {
+      throw new Error('Cannot move a deleted task. Restore it first.');
+    }
+
+    const nextSectionId = sectionId?.trim() || null;
+    validateProjectAndSectionScope(target.projectId, nextSectionId);
+
+    const treeIds = new Set([taskId, ...collectDescendantIds(tasks, taskId)]);
+    const now = new Date().toISOString();
+
+    const updated = tasks.map((t) =>
+      treeIds.has(t.id) ? {...t, sectionId: nextSectionId, updatedAt: now} : t,
+    );
+    writeTasks(updated);
+    addActivity(taskId, 'moved_section', 'Updated task section', now);
+
+    const fresh = updated.find((t) => t.id === taskId)!;
+    return hydrateTask(updated, fresh);
   },
 
   completeTask(id: string): Task {
@@ -438,7 +520,7 @@ export const webTaskStorage = {
     tasks[index] = updated;
     writeTasks(tasks);
     addActivity(updated.id, 'completed', `Completed "${updated.title}"`, now);
-    return withSubtaskCounts(tasks, updated);
+    return hydrateTask(tasks, updated);
   },
 
   reopenTask(id: string): Task {
@@ -458,7 +540,7 @@ export const webTaskStorage = {
     tasks[index] = updated;
     writeTasks(tasks);
     addActivity(updated.id, 'reopened', `Reopened "${updated.title}"`, now);
-    return withSubtaskCounts(tasks, updated);
+    return hydrateTask(tasks, updated);
   },
 
   deleteTask(id: string): void {
@@ -494,12 +576,33 @@ export const webTaskStorage = {
 
     const ids = new Set([id, ...collectDescendantIds(tasks, id)]);
     const now = new Date().toISOString();
-    const updated = tasks.map((t) => (ids.has(t.id) ? {...t, deletedAt: null, updatedAt: now} : t));
+
+    const projects = readProjects();
+    const sections = readSections();
+    const targetProjectValid =
+      target.projectId && projects.some((p) => p.id === target.projectId && p.deletedAt === null);
+    const targetSectionValid =
+      targetProjectValid &&
+      target.sectionId &&
+      sections.some((s) => s.id === target.sectionId && s.projectId === target.projectId);
+
+    const updated = tasks.map((t) => {
+      if (!ids.has(t.id)) {
+        return t;
+      }
+      return {
+        ...t,
+        deletedAt: null,
+        projectId: targetProjectValid ? t.projectId : null,
+        sectionId: targetSectionValid ? t.sectionId : null,
+        updatedAt: now,
+      };
+    });
     writeTasks(updated);
     addActivity(target.id, 'restored', `Restored "${target.title}" from Trash`, now);
 
     const restored = updated.find((t) => t.id === id)!;
-    return withSubtaskCounts(updated, restored);
+    return hydrateTask(updated, restored);
   },
 
   permanentlyDeleteTask(id: string): void {
@@ -510,6 +613,7 @@ export const webTaskStorage = {
     }
     const ids = new Set([id, ...collectDescendantIds(tasks, id)]);
     writeTasks(tasks.filter((t) => !ids.has(t.id)));
+    writeTaskLabelLinks(readTaskLabelLinks().filter((link) => !ids.has(link.taskId)));
     writeActivities(readActivities().filter((a) => !ids.has(a.taskId)));
   },
 
@@ -527,10 +631,12 @@ export const webTaskStorage = {
 
   getSubtasks(parentTaskId: string): Task[] {
     const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
     return tasks
       .filter((t) => t.deletedAt === null && t.parentTaskId === parentTaskId)
       .sort((a, b) => a.position - b.position)
-      .map((t) => withSubtaskCounts(tasks, t));
+      .map((t) => hydrateTask(tasks, t, links, labels));
   },
 
   updateSubtask(input: UpdateSubtaskInput): Task {
@@ -568,6 +674,8 @@ export const webTaskStorage = {
     }
 
     const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
     const matched = tasks
       .filter(
         (t) =>
@@ -575,7 +683,7 @@ export const webTaskStorage = {
           (t.title.toLowerCase().includes(trimmed) ||
             (t.description ?? '').toLowerCase().includes(trimmed)),
       )
-      .map((t) => withSubtaskCounts(tasks, t));
+      .map((t) => hydrateTask(tasks, t, links, labels));
 
     return {
       todo: matched.filter((t) => t.status === 'todo'),
@@ -591,6 +699,8 @@ export const webTaskStorage = {
     }
 
     const now = new Date().toISOString();
+    const links = readTaskLabelLinks();
+    const addedLinks: typeof links = [];
 
     const cloneRecursive = (src: Task, newParentId: string | null, isRoot: boolean): Task => {
       const siblings = tasks.filter((t) => t.parentTaskId === newParentId && t.deletedAt === null);
@@ -600,9 +710,10 @@ export const webTaskStorage = {
           : 0
         : src.position;
 
+      const copyId = crypto.randomUUID();
       const copy: Task = {
         ...src,
-        id: crypto.randomUUID(),
+        id: copyId,
         title: isRoot ? `${src.title} (Copy)` : src.title,
         status: 'todo',
         actualDuration: 0,
@@ -615,8 +726,15 @@ export const webTaskStorage = {
         deletedAt: null,
         subtaskCount: 0,
         completedSubtaskCount: 0,
+        labels: [],
       };
       tasks.push(copy);
+
+      links
+        .filter((link) => link.taskId === src.id)
+        .forEach((link) => {
+          addedLinks.push({taskId: copyId, labelId: link.labelId, createdAt: now});
+        });
 
       const children = tasks.filter((t) => t.parentTaskId === src.id && t.deletedAt === null);
       for (const child of children) {
@@ -627,8 +745,11 @@ export const webTaskStorage = {
 
     const duplicatedRoot = cloneRecursive(source, source.parentTaskId, true);
     writeTasks(tasks);
+    if (addedLinks.length > 0) {
+      writeTaskLabelLinks([...links, ...addedLinks]);
+    }
     addActivity(duplicatedRoot.id, 'created', `Duplicated from "${source.title}"`, now);
-    return withSubtaskCounts(tasks, duplicatedRoot);
+    return hydrateTask(tasks, duplicatedRoot);
   },
 
   getTaskActivity(taskId: string): TaskActivity[] {

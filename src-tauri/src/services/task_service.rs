@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::database::queries::task_queries;
+use crate::database::queries::{label_queries, project_queries, section_queries, task_queries};
 use crate::database::{DatabaseError, DatabaseState};
 use crate::models::{
     CreateSubtaskInput, CreateTaskInput, ReorderTasksInput, SearchTasksResponse, Task,
@@ -113,6 +113,60 @@ fn validate_duration_opt(duration: Option<i32>) -> Result<Option<i32>, TaskServi
     }
 }
 
+pub fn validate_project_and_section_scope(
+    conn: &Connection,
+    project_id: Option<&str>,
+    section_id: Option<&str>,
+) -> Result<(), TaskServiceError> {
+    if let Some(pid) = project_id {
+        let project = project_queries::select_project_by_id(conn, pid)?
+            .ok_or_else(|| TaskServiceError::NotFound("Target project not found.".to_string()))?;
+        if project.deleted_at.is_some() {
+            return Err(TaskServiceError::Validation(
+                "Cannot assign a task to a deleted project.".to_string(),
+            ));
+        }
+    }
+
+    if let Some(sid) = section_id {
+        let pid = project_id.ok_or_else(|| {
+            TaskServiceError::Validation(
+                "Cannot assign a section without a valid project.".to_string(),
+            )
+        })?;
+        let section = section_queries::select_section_by_id(conn, sid)?
+            .ok_or_else(|| TaskServiceError::NotFound("Target section not found.".to_string()))?;
+        if section.project_id != pid {
+            return Err(TaskServiceError::Validation(
+                "Selected section does not belong to the selected project.".to_string(),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+fn sync_task_labels(
+    conn: &Connection,
+    task_id: &str,
+    label_ids: &[String],
+    now: &str,
+) -> Result<(), TaskServiceError> {
+    label_queries::clear_task_labels(conn, task_id)?;
+    for label_id in label_ids {
+        let trimmed = label_id.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let exists = label_queries::select_label_by_id(conn, trimmed)?.is_some();
+        if !exists {
+            return Err(TaskServiceError::NotFound("Selected label not found.".to_string()));
+        }
+        label_queries::assign_label_to_task(conn, task_id, trimmed, now)?;
+    }
+    Ok(())
+}
+
 fn record_activity(
     conn: &Connection,
     task_id: &str,
@@ -177,11 +231,21 @@ pub fn create_task(
     let deadline = validate_date_opt(input.deadline, "Deadline")?;
     let estimated_duration = validate_duration_opt(input.estimated_duration)?;
     let parent_task_id = normalize_optional_text(input.parent_task_id);
+    let mut project_id = normalize_optional_text(input.project_id);
+    let mut section_id = normalize_optional_text(input.section_id);
 
     db.with_connection(|conn| {
         if let Some(ref pid) = parent_task_id {
             validate_parent_relationship(conn, None, pid)?;
+            if project_id.is_none() {
+                if let Some(parent) = task_queries::select_task_by_id(conn, pid)? {
+                    project_id = parent.project_id;
+                    section_id = parent.section_id;
+                }
+            }
         }
+
+        validate_project_and_section_scope(conn, project_id.as_deref(), section_id.as_deref())?;
 
         let tx = conn.transaction()?;
         let now = utc_now_iso();
@@ -200,8 +264,8 @@ pub fn create_task(
             estimated_duration,
             actual_duration: 0,
             parent_task_id,
-            project_id: normalize_optional_text(input.project_id),
-            section_id: normalize_optional_text(input.section_id),
+            project_id,
+            section_id,
             position,
             is_favorite: input.is_favorite.unwrap_or(false),
             is_archived: false,
@@ -211,9 +275,15 @@ pub fn create_task(
             deleted_at: None,
             subtask_count: 0,
             completed_subtask_count: 0,
+            labels: Vec::new(),
         };
 
         task_queries::insert_task(&tx, &task)?;
+
+        if let Some(ref label_ids) = input.label_ids {
+            sync_task_labels(&tx, &task.id, label_ids, &now)?;
+        }
+
         record_activity(
             &tx,
             &task.id,
@@ -251,6 +321,7 @@ pub fn create_task(
                     deleted_at: None,
                     subtask_count: 0,
                     completed_subtask_count: 0,
+                    labels: Vec::new(),
                 };
                 task_queries::insert_task(&tx, &sub)?;
                 record_activity(
@@ -283,6 +354,32 @@ pub fn get_all_tasks(db: &DatabaseState) -> Result<Vec<Task>, TaskServiceError> 
 
 pub fn get_inbox_tasks(db: &DatabaseState) -> Result<Vec<Task>, TaskServiceError> {
     db.with_connection(|conn| Ok(task_queries::select_inbox_tasks(conn)?))
+}
+
+pub fn get_project_tasks(
+    db: &DatabaseState,
+    project_id: &str,
+) -> Result<Vec<Task>, TaskServiceError> {
+    db.with_connection(|conn| {
+        let project = project_queries::select_project_by_id(conn, project_id)?
+            .ok_or_else(|| TaskServiceError::NotFound("Project not found.".to_string()))?;
+        if project.deleted_at.is_some() {
+            return Err(TaskServiceError::NotFound("Project not found.".to_string()));
+        }
+        Ok(task_queries::select_project_tasks(conn, project_id)?)
+    })
+}
+
+pub fn get_section_tasks(
+    db: &DatabaseState,
+    section_id: &str,
+) -> Result<Vec<Task>, TaskServiceError> {
+    db.with_connection(|conn| {
+        if section_queries::select_section_by_id(conn, section_id)?.is_none() {
+            return Err(TaskServiceError::NotFound("Section not found.".to_string()));
+        }
+        Ok(task_queries::select_section_tasks(conn, section_id)?)
+    })
 }
 
 pub fn get_today_tasks(
@@ -331,6 +428,7 @@ pub fn update_task(
         let prev_priority = existing.priority;
         let prev_due_date = existing.due_date.clone();
         let prev_title = existing.title.clone();
+        let prev_project_id = existing.project_id.clone();
 
         if let Some(title_raw) = input.title {
             existing.title = validate_title(&title_raw)?;
@@ -364,17 +462,44 @@ pub fn update_task(
             existing.parent_task_id = normalized;
         }
         if let Some(project_opt) = input.project_id {
-            existing.project_id = normalize_optional_text(project_opt);
+            let next_project = normalize_optional_text(project_opt);
+            if next_project != existing.project_id && input.section_id.is_none() {
+                existing.section_id = None;
+            }
+            existing.project_id = next_project;
         }
         if let Some(section_opt) = input.section_id {
             existing.section_id = normalize_optional_text(section_opt);
         }
+
+        validate_project_and_section_scope(
+            conn,
+            existing.project_id.as_deref(),
+            existing.section_id.as_deref(),
+        )?;
 
         let now = utc_now_iso();
         existing.updated_at = now.clone();
 
         let tx = conn.transaction()?;
         task_queries::update_task_record(&tx, &existing)?;
+
+        if existing.project_id != prev_project_id {
+            let descendants = task_queries::select_descendant_ids(&tx, &existing.id)?;
+            if !descendants.is_empty() {
+                task_queries::update_tree_project_and_section(
+                    &tx,
+                    &descendants,
+                    existing.project_id.as_deref(),
+                    existing.section_id.as_deref(),
+                    &now,
+                )?;
+            }
+        }
+
+        if let Some(ref label_ids) = input.label_ids {
+            sync_task_labels(&tx, &existing.id, label_ids, &now)?;
+        }
 
         if existing.priority != prev_priority {
             record_activity(
@@ -405,6 +530,105 @@ pub fn update_task(
         }
 
         let updated = task_queries::select_task_by_id(&tx, &existing.id)?
+            .ok_or(TaskServiceError::Database)?;
+        tx.commit()?;
+        Ok(updated)
+    })
+}
+
+pub fn move_task_to_project(
+    db: &DatabaseState,
+    task_id: &str,
+    project_id: Option<String>,
+    section_id: Option<String>,
+) -> Result<Task, TaskServiceError> {
+    let next_project_id = normalize_optional_text(project_id);
+    let next_section_id = if next_project_id.is_some() {
+        normalize_optional_text(section_id)
+    } else {
+        None
+    };
+
+    db.with_connection(|conn| {
+        let task = task_queries::select_task_by_id(conn, task_id)?
+            .ok_or_else(|| TaskServiceError::NotFound("Task not found.".to_string()))?;
+        if task.deleted_at.is_some() {
+            return Err(TaskServiceError::Validation(
+                "Cannot move a deleted task. Restore it first.".to_string(),
+            ));
+        }
+
+        validate_project_and_section_scope(
+            conn,
+            next_project_id.as_deref(),
+            next_section_id.as_deref(),
+        )?;
+
+        let mut tree_ids = vec![task.id.clone()];
+        tree_ids.extend(task_queries::select_descendant_ids(conn, &task.id)?);
+
+        let now = utc_now_iso();
+        let tx = conn.transaction()?;
+        task_queries::update_tree_project_and_section(
+            &tx,
+            &tree_ids,
+            next_project_id.as_deref(),
+            next_section_id.as_deref(),
+            &now,
+        )?;
+
+        let destination_label = match next_project_id {
+            Some(ref pid) => project_queries::select_project_by_id(&tx, pid)?
+                .map(|p| p.name)
+                .unwrap_or_else(|| "Project".to_string()),
+            None => "Inbox".to_string(),
+        };
+        record_activity(
+            &tx,
+            &task.id,
+            "moved",
+            format!("Moved task to {}", destination_label),
+            &now,
+        )?;
+
+        let updated = task_queries::select_task_by_id(&tx, &task.id)?
+            .ok_or(TaskServiceError::Database)?;
+        tx.commit()?;
+        Ok(updated)
+    })
+}
+
+pub fn move_task_to_section(
+    db: &DatabaseState,
+    task_id: &str,
+    section_id: Option<String>,
+) -> Result<Task, TaskServiceError> {
+    let next_section_id = normalize_optional_text(section_id);
+
+    db.with_connection(|conn| {
+        let task = task_queries::select_task_by_id(conn, task_id)?
+            .ok_or_else(|| TaskServiceError::NotFound("Task not found.".to_string()))?;
+        if task.deleted_at.is_some() {
+            return Err(TaskServiceError::Validation(
+                "Cannot move a deleted task. Restore it first.".to_string(),
+            ));
+        }
+
+        validate_project_and_section_scope(
+            conn,
+            task.project_id.as_deref(),
+            next_section_id.as_deref(),
+        )?;
+
+        let mut tree_ids = vec![task.id.clone()];
+        tree_ids.extend(task_queries::select_descendant_ids(conn, &task.id)?);
+
+        let now = utc_now_iso();
+        let tx = conn.transaction()?;
+        task_queries::update_tree_section(&tx, &tree_ids, next_section_id.as_deref(), &now)?;
+        record_activity(&tx, &task.id, "moved_section", "Updated task section", &now)?;
+
+        let updated = task_queries::select_task_by_id(&tx, &task.id)?
             .ok_or(TaskServiceError::Database)?;
         tx.commit()?;
         Ok(updated)
@@ -498,7 +722,6 @@ pub fn restore_task(db: &DatabaseState, id: &str) -> Result<Task, TaskServiceErr
         let task = task_queries::select_task_by_id(conn, id)?
             .ok_or_else(|| TaskServiceError::NotFound("Task not found.".to_string()))?;
 
-        // If parent is still deleted, detach or prevent? Restoring parent+descendants preserves relationships.
         if let Some(ref pid) = task.parent_task_id {
             if let Some(parent) = task_queries::select_task_by_id(conn, pid)? {
                 if parent.deleted_at.is_some() {
@@ -516,6 +739,27 @@ pub fn restore_task(db: &DatabaseState, id: &str) -> Result<Task, TaskServiceErr
         let now = utc_now_iso();
         let tx = conn.transaction()?;
         task_queries::restore_tree(&tx, &ids_to_restore, &now)?;
+
+        // If the original project was deleted, safely move restored task tree to Inbox
+        if let Some(ref proj_id) = task.project_id {
+            let project_missing_or_deleted = project_queries::select_project_by_id(&tx, proj_id)?
+                .map(|p| p.deleted_at.is_some())
+                .unwrap_or(true);
+            if project_missing_or_deleted {
+                task_queries::update_tree_project_and_section(
+                    &tx,
+                    &ids_to_restore,
+                    None,
+                    None,
+                    &now,
+                )?;
+            } else if let Some(ref sec_id) = task.section_id {
+                if section_queries::select_section_by_id(&tx, sec_id)?.is_none() {
+                    task_queries::update_tree_section(&tx, &ids_to_restore, None, &now)?;
+                }
+            }
+        }
+
         record_activity(
             &tx,
             &task.id,
@@ -561,6 +805,7 @@ pub fn create_subtask(
             project_id: None,
             section_id: None,
             subtasks: None,
+            label_ids: None,
         },
     )
 }
@@ -588,6 +833,7 @@ pub fn update_subtask(
             parent_task_id: None,
             project_id: None,
             section_id: None,
+            label_ids: None,
         },
     )
 }
@@ -625,18 +871,21 @@ pub fn search_tasks(db: &DatabaseState, query: &str) -> Result<SearchTasksRespon
     })
 }
 
-fn clone_task_recursive(
+pub(crate) fn clone_task_recursive_into_scope(
     conn: &Connection,
     source_id: &str,
     new_parent_id: Option<String>,
+    target_project_id: Option<String>,
+    target_section_id: Option<String>,
     now: &str,
     is_root: bool,
+    rename_copy: bool,
 ) -> Result<String, TaskServiceError> {
     let source = task_queries::select_task_by_id(conn, source_id)?
         .ok_or_else(|| TaskServiceError::NotFound("Task to duplicate not found.".to_string()))?;
 
     let new_id = Uuid::new_v4().to_string();
-    let new_title = if is_root {
+    let new_title = if is_root && rename_copy {
         format!("{} (Copy)", source.title)
     } else {
         source.title.clone()
@@ -650,7 +899,7 @@ fn clone_task_recursive(
 
     let cloned = Task {
         id: new_id.clone(),
-        title: new_title.clone(),
+        title: new_title,
         description: source.description.clone(),
         priority: source.priority,
         status: TaskStatus::Todo,
@@ -660,8 +909,8 @@ fn clone_task_recursive(
         estimated_duration: source.estimated_duration,
         actual_duration: 0,
         parent_task_id: new_parent_id,
-        project_id: source.project_id.clone(),
-        section_id: source.section_id.clone(),
+        project_id: target_project_id.clone(),
+        section_id: target_section_id.clone(),
         position,
         is_favorite: source.is_favorite,
         is_archived: false,
@@ -671,13 +920,24 @@ fn clone_task_recursive(
         deleted_at: None,
         subtask_count: 0,
         completed_subtask_count: 0,
+        labels: Vec::new(),
     };
 
     task_queries::insert_task(conn, &cloned)?;
+    label_queries::copy_task_labels(conn, &source.id, &new_id, now)?;
 
     let children = task_queries::select_subtasks(conn, source_id)?;
     for child in children {
-        clone_task_recursive(conn, &child.id, Some(new_id.clone()), now, false)?;
+        clone_task_recursive_into_scope(
+            conn,
+            &child.id,
+            Some(new_id.clone()),
+            target_project_id.clone(),
+            target_section_id.clone(),
+            now,
+            false,
+            false,
+        )?;
     }
 
     Ok(new_id)
@@ -690,7 +950,16 @@ pub fn duplicate_task(db: &DatabaseState, id: &str) -> Result<Task, TaskServiceE
 
         let now = utc_now_iso();
         let tx = conn.transaction()?;
-        let new_id = clone_task_recursive(&tx, &source.id, source.parent_task_id.clone(), &now, true)?;
+        let new_id = clone_task_recursive_into_scope(
+            &tx,
+            &source.id,
+            source.parent_task_id.clone(),
+            source.project_id.clone(),
+            source.section_id.clone(),
+            &now,
+            true,
+            true,
+        )?;
         record_activity(
             &tx,
             &new_id,
@@ -731,6 +1000,7 @@ mod tests {
             project_id: None,
             section_id: None,
             subtasks: None,
+            label_ids: None,
         }
     }
 
@@ -761,6 +1031,7 @@ mod tests {
                 parent_task_id: None,
                 project_id: None,
                 section_id: None,
+                label_ids: None,
             },
         )
         .expect("update");
@@ -854,7 +1125,6 @@ mod tests {
         )
         .expect("lvl3");
 
-        // Self parent prevention
         let self_parent = update_task(
             &db,
             UpdateTaskInput {
@@ -870,11 +1140,11 @@ mod tests {
                 parent_task_id: Some(Some(root.id.clone())),
                 project_id: None,
                 section_id: None,
+                label_ids: None,
             },
         );
         assert!(self_parent.is_err());
 
-        // Circular parent prevention (making root a child of lvl3)
         let circular = update_task(
             &db,
             UpdateTaskInput {
@@ -890,11 +1160,11 @@ mod tests {
                 parent_task_id: Some(Some(lvl3.id.clone())),
                 project_id: None,
                 section_id: None,
+                label_ids: None,
             },
         );
         assert!(circular.is_err());
 
-        // Cascade soft delete and restore preserves parent-child tree
         delete_task(&db, &root.id).expect("delete root");
         assert!(get_subtasks(&db, &root.id).expect("subs").is_empty());
 

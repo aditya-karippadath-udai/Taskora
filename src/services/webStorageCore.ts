@@ -1,0 +1,306 @@
+import type {Label} from '@/features/labels/types/label';
+import type {Project, ProjectTemplate, Section} from '@/features/projects/types/project';
+import type {Task, TaskActivity} from '@/features/tasks/types/task';
+
+export const STORAGE_KEYS = {
+  TASKS: 'taskora-web-tasks-v1',
+  ACTIVITY: 'taskora-web-activity-v1',
+  PROJECTS: 'taskora-web-projects-v1',
+  SECTIONS: 'taskora-web-sections-v1',
+  LABELS: 'taskora-web-labels-v1',
+  TASK_LABELS: 'taskora-web-task-labels-v1',
+  TEMPLATES: 'taskora-web-templates-v1',
+} as const;
+
+export interface TaskLabelLink {
+  taskId: string;
+  labelId: string;
+  createdAt: string;
+}
+
+const BUILTIN_TEMPLATES: Omit<ProjectTemplate, 'createdAt' | 'updatedAt'>[] = [
+  {
+    id: 'tpl-software-dev',
+    name: 'Software Development',
+    description: 'Structured engineering workflow from planning through QA and release.',
+    icon: 'code',
+    color: '#3B82F6',
+    viewType: 'board',
+    sections: ['Planning', 'Backlog', 'In Progress', 'Testing', 'Completed'],
+    isBuiltin: true,
+  },
+  {
+    id: 'tpl-study-plan',
+    name: 'Study Plan',
+    description: 'Organize topics across learning, hands-on practice, and spaced revision.',
+    icon: 'book-open',
+    color: '#8B5CF6',
+    viewType: 'list',
+    sections: ['To Learn', 'Learning', 'Practice', 'Revision', 'Completed'],
+    isBuiltin: true,
+  },
+  {
+    id: 'tpl-personal-goals',
+    name: 'Personal Goals',
+    description: 'Track personal milestones and steady progress at your own pace.',
+    icon: 'target',
+    color: '#22C55E',
+    viewType: 'list',
+    sections: ['Not Started', 'In Progress', 'Completed'],
+    isBuiltin: true,
+  },
+  {
+    id: 'tpl-work-management',
+    name: 'Work Management',
+    description: 'Coordinate deliverables across backlog, active execution, and review.',
+    icon: 'briefcase',
+    color: '#F59E0B',
+    viewType: 'board',
+    sections: ['Backlog', 'In Review', 'Active', 'Done'],
+    isBuiltin: true,
+  },
+  {
+    id: 'tpl-research-project',
+    name: 'Research Project',
+    description: 'Manage literature review, methodology, experiments, and final write-up.',
+    icon: 'microscope',
+    color: '#06B6D4',
+    viewType: 'list',
+    sections: ['Literature Review', 'Methodology', 'Experiments', 'Drafting', 'Completed'],
+    isBuiltin: true,
+  },
+  {
+    id: 'tpl-empty',
+    name: 'Custom Empty Project',
+    description: 'Start from a clean canvas with no predefined sections.',
+    icon: 'folder',
+    color: '#64748B',
+    viewType: 'list',
+    sections: [],
+    isBuiltin: true,
+  },
+];
+
+export function getLocalStorage(): Storage | null {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return null;
+  }
+  return window.localStorage;
+}
+
+function readArray<T>(key: string): T[] {
+  const storage = getLocalStorage();
+  if (!storage) {
+    return [];
+  }
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) {
+      return [];
+    }
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeArray<T>(key: string, items: T[]): void {
+  const storage = getLocalStorage();
+  if (!storage) {
+    return;
+  }
+  storage.setItem(key, JSON.stringify(items));
+}
+
+export function readTasks(): Task[] {
+  return readArray<Task>(STORAGE_KEYS.TASKS);
+}
+
+export function writeTasks(tasks: Task[]): void {
+  writeArray(STORAGE_KEYS.TASKS, tasks);
+}
+
+export function readActivities(): TaskActivity[] {
+  return readArray<TaskActivity>(STORAGE_KEYS.ACTIVITY);
+}
+
+export function writeActivities(items: TaskActivity[]): void {
+  writeArray(STORAGE_KEYS.ACTIVITY, items);
+}
+
+export function addActivity(
+  taskId: string,
+  eventType: string,
+  eventDescription: string,
+  timestamp: string,
+): void {
+  const activities = readActivities();
+  activities.unshift({
+    id: crypto.randomUUID(),
+    taskId,
+    eventType,
+    eventDescription,
+    timestamp,
+  });
+  writeActivities(activities);
+}
+
+export function readProjects(): Project[] {
+  return readArray<Project>(STORAGE_KEYS.PROJECTS);
+}
+
+export function writeProjects(projects: Project[]): void {
+  writeArray(STORAGE_KEYS.PROJECTS, projects);
+}
+
+export function readSections(): Section[] {
+  return readArray<Section>(STORAGE_KEYS.SECTIONS);
+}
+
+export function writeSections(sections: Section[]): void {
+  writeArray(STORAGE_KEYS.SECTIONS, sections);
+}
+
+export function readLabels(): Label[] {
+  return readArray<Label>(STORAGE_KEYS.LABELS);
+}
+
+export function writeLabels(labels: Label[]): void {
+  writeArray(STORAGE_KEYS.LABELS, labels);
+}
+
+export function readTaskLabelLinks(): TaskLabelLink[] {
+  return readArray<TaskLabelLink>(STORAGE_KEYS.TASK_LABELS);
+}
+
+export function writeTaskLabelLinks(links: TaskLabelLink[]): void {
+  writeArray(STORAGE_KEYS.TASK_LABELS, links);
+}
+
+export function readTemplates(): ProjectTemplate[] {
+  const stored = readArray<ProjectTemplate>(STORAGE_KEYS.TEMPLATES);
+  const now = new Date().toISOString();
+  const existingIds = new Set(stored.map((item) => item.id));
+  const missingBuiltins = BUILTIN_TEMPLATES.filter((tpl) => !existingIds.has(tpl.id)).map(
+    (tpl) => ({
+      ...tpl,
+      createdAt: now,
+      updatedAt: now,
+    }),
+  );
+  if (missingBuiltins.length > 0) {
+    const merged = [...missingBuiltins, ...stored];
+    writeArray(STORAGE_KEYS.TEMPLATES, merged);
+    return merged;
+  }
+  return stored;
+}
+
+export function writeTemplates(templates: ProjectTemplate[]): void {
+  writeArray(STORAGE_KEYS.TEMPLATES, templates);
+}
+
+export function hydrateLabel(label: Label, tasks: Task[], links: TaskLabelLink[]): Label {
+  const activeTaskIds = new Set(
+    tasks
+      .filter((t) => t.deletedAt === null && t.parentTaskId === null && t.status === 'todo')
+      .map((t) => t.id),
+  );
+  const taskCount = links.filter(
+    (link) => link.labelId === label.id && activeTaskIds.has(link.taskId),
+  ).length;
+  return {...label, taskCount};
+}
+
+export function hydrateTask(
+  tasks: Task[],
+  target: Task,
+  links: TaskLabelLink[] = readTaskLabelLinks(),
+  labels: Label[] = readLabels(),
+): Task {
+  const children = tasks.filter(
+    (item) => item.parentTaskId === target.id && item.deletedAt === null,
+  );
+  const attachedLabelIds = new Set(
+    links.filter((link) => link.taskId === target.id).map((link) => link.labelId),
+  );
+  const attachedLabels = labels
+    .filter((label) => attachedLabelIds.has(label.id))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((label) => hydrateLabel(label, tasks, links));
+
+  return {
+    ...target,
+    subtaskCount: children.length,
+    completedSubtaskCount: children.filter((item) => item.status === 'completed').length,
+    labels: attachedLabels,
+  };
+}
+
+export function hydrateProject(project: Project, tasks: Task[]): Project {
+  const projectRoots = tasks.filter(
+    (t) => t.projectId === project.id && t.deletedAt === null && t.parentTaskId === null,
+  );
+  return {
+    ...project,
+    taskCount: projectRoots.length,
+    completedTaskCount: projectRoots.filter((t) => t.status === 'completed').length,
+  };
+}
+
+export function hydrateSection(section: Section, tasks: Task[]): Section {
+  const taskCount = tasks.filter(
+    (t) =>
+      t.sectionId === section.id &&
+      t.deletedAt === null &&
+      t.parentTaskId === null &&
+      t.status === 'todo',
+  ).length;
+  return {...section, taskCount};
+}
+
+export function collectDescendantIds(tasks: Task[], rootId: string): string[] {
+  const result: string[] = [];
+  const queue = [rootId];
+  const visited = new Set<string>();
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const item of tasks) {
+      if (item.parentTaskId === current && !visited.has(item.id)) {
+        visited.add(item.id);
+        result.push(item.id);
+        queue.push(item.id);
+      }
+    }
+  }
+  return result;
+}
+
+export function validateProjectAndSectionScope(
+  projectId: string | null,
+  sectionId: string | null,
+): void {
+  if (projectId) {
+    const projects = readProjects();
+    const project = projects.find((p) => p.id === projectId);
+    if (!project || project.deletedAt !== null) {
+      throw new Error('Target project not found.');
+    }
+  }
+
+  if (sectionId) {
+    if (!projectId) {
+      throw new Error('Cannot assign a section without a valid project.');
+    }
+    const sections = readSections();
+    const section = sections.find((s) => s.id === sectionId);
+    if (!section) {
+      throw new Error('Target section not found.');
+    }
+    if (section.projectId !== projectId) {
+      throw new Error('Selected section does not belong to the selected project.');
+    }
+  }
+}

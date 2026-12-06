@@ -12,18 +12,23 @@ import {
   Settings,
   SlidersHorizontal,
   Star,
+  Tag,
 } from 'lucide-react';
 import {Dialog, DialogContent, DialogHeader, DialogTitle} from '@/components/ui/dialog';
 import {SearchInput} from '@/components/ui/search-input';
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {LoadingIndicator} from '@/components/ui/loading-indicator';
 import {Kbd} from '@/components/common/kbd';
+import {ProjectIcon} from '@/features/projects/components/ProjectIcon';
+import {useProjectStore} from '@/features/projects/stores/projectStore';
+import {projectService} from '@/features/projects/services/projectService';
+import type {Project, Section} from '@/features/projects/types/project';
+import {useLabelStore} from '@/features/labels/stores/labelStore';
 import {useSearchStore, type SearchCategory} from '@/stores/searchStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import type {SearchTasksResponse, Task} from '@/features/tasks/types/task';
 import {formatDueDateLabel, PRIORITY_META} from '@/features/tasks/utils/taskValidation';
-import {DEMO_PROJECTS} from '@/services/demoData';
 import {cn} from '@/utils/cn';
 
 const CATEGORY_TABS: {id: SearchCategory; label: string}[] = [
@@ -33,6 +38,11 @@ const CATEGORY_TABS: {id: SearchCategory; label: string}[] = [
   {id: 'labels', label: 'Labels'},
   {id: 'settings', label: 'Settings'},
 ];
+
+interface SectionSearchHit {
+  section: Section;
+  project: Project;
+}
 
 function highlightMatch(text: string, query: string) {
   const trimmed = query.trim();
@@ -70,20 +80,49 @@ export function GlobalSearchModal() {
   const loadSubtasks = useTaskStore((state) => state.loadSubtasks);
   const loadTaskActivity = useTaskStore((state) => state.loadTaskActivity);
 
+  const projects = useProjectStore((state) => state.projects);
+  const archivedProjects = useProjectStore((state) => state.archivedProjects);
+  const searchProjects = useProjectStore((state) => state.searchProjects);
+  const labels = useLabelStore((state) => state.labels);
+
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [taskResults, setTaskResults] = useState<SearchTasksResponse>({todo: [], completed: []});
+  const [projectResults, setProjectResults] = useState<Project[]>([]);
+  const [allSections, setAllSections] = useState<SectionSearchHit[]>([]);
   const [isSearching, setIsSearching] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedQuery(query.trim());
-    }, 180);
+    }, 160);
     return () => window.clearTimeout(timer);
   }, [query]);
 
   useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    let cancelled = false;
+    const allKnown = [...projects, ...archivedProjects];
+    void Promise.all(
+      allKnown.map(async (project) => {
+        const secs = await projectService.getProjectSections(project.id);
+        return secs.map((section) => ({section, project}));
+      }),
+    ).then((nested) => {
+      if (!cancelled) {
+        setAllSections(nested.flat());
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, projects, archivedProjects]);
+
+  useEffect(() => {
     if (!isOpen || !debouncedQuery) {
       setTaskResults({todo: [], completed: []});
+      setProjectResults(projects);
       setIsSearching(false);
       return;
     }
@@ -91,10 +130,11 @@ export function GlobalSearchModal() {
     let cancelled = false;
     setIsSearching(true);
 
-    void searchTasks(debouncedQuery)
-      .then((results) => {
+    void Promise.all([searchTasks(debouncedQuery), searchProjects(debouncedQuery)])
+      .then(([tasksRes, projectsRes]) => {
         if (!cancelled) {
-          setTaskResults(results);
+          setTaskResults(tasksRes);
+          setProjectResults(projectsRes);
         }
       })
       .finally(() => {
@@ -106,7 +146,7 @@ export function GlobalSearchModal() {
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery, isOpen, searchTasks]);
+  }, [debouncedQuery, isOpen, projects, searchTasks, searchProjects]);
 
   const handleOpenTask = (task: Task) => {
     openTaskPanel(task);
@@ -124,12 +164,33 @@ export function GlobalSearchModal() {
       {label: 'Anytime', path: '/anytime', icon: Layers},
       {label: 'Completed & Trash', path: '/completed', icon: CheckCircle2},
       {label: 'Projects', path: '/projects', icon: FolderKanban},
+      {label: 'Labels', path: '/labels', icon: Tag},
       {label: 'Favorites', path: '/favorites', icon: Star},
-      {label: 'Filters & Labels', path: '/filters', icon: SlidersHorizontal},
+      {label: 'Filters', path: '/filters', icon: SlidersHorizontal},
       {label: 'Settings', path: '/settings', icon: Settings},
     ],
     [],
   );
+
+  const sectionMatches = useMemo(() => {
+    if (!debouncedQuery) {
+      return [];
+    }
+    const lower = debouncedQuery.toLowerCase();
+    return allSections.filter((item) => item.section.name.toLowerCase().includes(lower));
+  }, [allSections, debouncedQuery]);
+
+  const labelMatches = useMemo(() => {
+    if (!debouncedQuery) {
+      return labels;
+    }
+    const lower = debouncedQuery.toLowerCase();
+    return labels.filter(
+      (label) =>
+        label.name.toLowerCase().includes(lower) ||
+        (label.description?.toLowerCase().includes(lower) ?? false),
+    );
+  }, [labels, debouncedQuery]);
 
   const settingsMatches = useMemo(() => {
     const entries = [
@@ -162,20 +223,12 @@ export function GlobalSearchModal() {
     );
   }, [debouncedQuery]);
 
-  const projectPreviewMatches = useMemo(() => {
-    if (!debouncedQuery) {
-      return DEMO_PROJECTS;
-    }
-    const lower = debouncedQuery.toLowerCase();
-    return DEMO_PROJECTS.filter(
-      (p) => p.name.toLowerCase().includes(lower) || p.description.toLowerCase().includes(lower),
-    );
-  }, [debouncedQuery]);
-
   const hasTaskMatches = taskResults.todo.length > 0 || taskResults.completed.length > 0;
   const showTasksSection = activeCategory === 'all' || activeCategory === 'tasks';
-  const showProjectsSection = activeCategory === 'projects';
-  const showLabelsSection = activeCategory === 'labels';
+  const showProjectsSection =
+    activeCategory === 'projects' || (activeCategory === 'all' && debouncedQuery.length > 0);
+  const showLabelsSection =
+    activeCategory === 'labels' || (activeCategory === 'all' && debouncedQuery.length > 0);
   const showSettingsSection =
     activeCategory === 'settings' || (activeCategory === 'all' && debouncedQuery.length > 0);
 
@@ -199,7 +252,7 @@ export function GlobalSearchModal() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onClear={() => setQuery('')}
-            placeholder="Search task titles, descriptions, or jump to a view..."
+            placeholder="Search tasks, projects, sections, labels, or jump to a view..."
             rightSlot={<Kbd>Esc</Kbd>}
           />
 
@@ -226,7 +279,7 @@ export function GlobalSearchModal() {
             <div>
               <p className="px-2 pb-1.5 text-xs font-medium text-content-muted">Quick Navigation</p>
               <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">
-                {quickNavLinks.slice(0, 6).map((item) => {
+                {quickNavLinks.slice(0, 9).map((item) => {
                   const Icon = item.icon;
                   return (
                     <button
@@ -247,20 +300,152 @@ export function GlobalSearchModal() {
             </div>
           )}
 
+          {/* Projects & Sections Matches */}
+          {showProjectsSection &&
+            (projectResults.length > 0 ||
+              sectionMatches.length > 0 ||
+              activeCategory === 'projects') && (
+              <div className="space-y-2">
+                <p className="px-2 text-xs font-medium text-content-muted">
+                  Projects ({projectResults.length})
+                </p>
+                {projectResults.length === 0 && sectionMatches.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border-default px-4 py-5 text-center text-xs text-content-secondary">
+                    {debouncedQuery
+                      ? `No projects or sections matched "${debouncedQuery}".`
+                      : 'No active projects created yet.'}
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    {projectResults.map((project) => (
+                      <button
+                        key={project.id}
+                        type="button"
+                        onClick={() => {
+                          navigate(`/projects/${project.id}`);
+                          closeSearch();
+                        }}
+                        className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <ProjectIcon icon={project.icon} color={project.color} />
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-content-main">
+                              {highlightMatch(project.name, debouncedQuery)}
+                            </p>
+                            {project.description && (
+                              <p className="truncate text-xs text-content-secondary">
+                                {highlightMatch(project.description, debouncedQuery)}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <span className="font-mono text-xs text-content-muted tabular-nums shrink-0">
+                          {project.isArchived
+                            ? 'Archived'
+                            : `${project.completedTaskCount}/${project.taskCount} tasks`}
+                        </span>
+                      </button>
+                    ))}
+
+                    {sectionMatches.map(({section, project}) => (
+                      <button
+                        key={section.id}
+                        type="button"
+                        onClick={() => {
+                          navigate(`/projects/${project.id}`);
+                          closeSearch();
+                        }}
+                        className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <Layers className="h-4 w-4 shrink-0 text-content-secondary" />
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-content-main">
+                              {highlightMatch(section.name, debouncedQuery)}
+                            </p>
+                            <p className="truncate text-xs text-content-secondary">
+                              Section in {project.name}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="font-mono text-xs text-content-muted tabular-nums shrink-0">
+                          {section.taskCount} open
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+          {/* Labels Matches */}
+          {showLabelsSection && (labelMatches.length > 0 || activeCategory === 'labels') && (
+            <div className="space-y-2">
+              <p className="px-2 text-xs font-medium text-content-muted">
+                Labels ({labelMatches.length})
+              </p>
+              {labelMatches.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-border-default px-4 py-5 text-center text-xs text-content-secondary">
+                  {debouncedQuery
+                    ? `No labels matched "${debouncedQuery}".`
+                    : 'No labels created yet.'}
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  {labelMatches.map((label) => (
+                    <button
+                      key={label.id}
+                      type="button"
+                      onClick={() => {
+                        navigate(`/labels?selected=${encodeURIComponent(label.id)}`);
+                        closeSearch();
+                      }}
+                      className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{backgroundColor: label.color}}
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-content-main">
+                            {highlightMatch(label.name, debouncedQuery)}
+                          </p>
+                          {label.description && (
+                            <p className="truncate text-xs text-content-secondary">
+                              {highlightMatch(label.description, debouncedQuery)}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <span className="font-mono text-xs text-content-muted tabular-nums shrink-0">
+                        {label.taskCount} active
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Task Results (Real Database Search) */}
           {showTasksSection && (
             <div className="space-y-3">
               {!debouncedQuery ? (
                 <div className="rounded-lg border border-dashed border-border-default px-4 py-6 text-center text-xs text-content-secondary">
-                  Type to search across all task titles and descriptions in your local database.
+                  Type to search across tasks, projects, sections, and labels in your local
+                  database.
                 </div>
               ) : !isSearching && !hasTaskMatches ? (
-                <div className="rounded-lg border border-dashed border-border-default px-4 py-6 text-center">
-                  <p className="text-sm font-medium text-content-main">No matching tasks</p>
-                  <p className="mt-1 text-xs text-content-secondary">
-                    No active or completed tasks matched &ldquo;{debouncedQuery}&rdquo;.
-                  </p>
-                </div>
+                activeCategory === 'tasks' ? (
+                  <div className="rounded-lg border border-dashed border-border-default px-4 py-6 text-center">
+                    <p className="text-sm font-medium text-content-main">No matching tasks</p>
+                    <p className="mt-1 text-xs text-content-secondary">
+                      No active or completed tasks matched &ldquo;{debouncedQuery}&rdquo;.
+                    </p>
+                  </div>
+                ) : null
               ) : (
                 <>
                   {taskResults.todo.length > 0 && (
@@ -346,39 +531,6 @@ export function GlobalSearchModal() {
             </div>
           )}
 
-          {/* Projects Phase 3 Preview */}
-          {showProjectsSection && (
-            <div className="space-y-2">
-              <p className="px-2 text-xs text-content-muted">
-                Full project search will index SQLite projects in Phase 3. Preview entries:
-              </p>
-              {projectPreviewMatches.map((project) => (
-                <button
-                  key={project.id}
-                  type="button"
-                  onClick={() => {
-                    navigate('/projects');
-                    closeSearch();
-                  }}
-                  className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <FolderKanban className="h-4 w-4 shrink-0" style={{color: project.color}} />
-                    <span className="truncate text-sm text-content-main">{project.name}</span>
-                  </div>
-                  <span className="text-xs text-content-muted">Phase 3</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Labels Phase 3 Preview */}
-          {showLabelsSection && (
-            <div className="rounded-lg border border-dashed border-border-default px-4 py-6 text-center text-xs text-content-secondary">
-              Labels management and label search are scheduled for Phase 3.
-            </div>
-          )}
-
           {/* Settings Matches */}
           {showSettingsSection && settingsMatches.length > 0 && (
             <div>
@@ -411,7 +563,7 @@ export function GlobalSearchModal() {
         </div>
 
         <div className="flex items-center justify-between border-t border-border-subtle bg-surface-secondary/60 px-4 py-2.5 text-xs text-content-muted">
-          <span>Local Task Search</span>
+          <span>Local Workspace Search</span>
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1">
               <Kbd>Ctrl</Kbd>+<Kbd>K</Kbd> Toggle

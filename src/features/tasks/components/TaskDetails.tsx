@@ -1,23 +1,42 @@
 import {useEffect, useState} from 'react';
+import {useNavigate} from 'react-router-dom';
 import {
   CalendarDays,
   Clock,
   Copy,
   Edit3,
+  ExternalLink,
+  FolderKanban,
   History,
   Hourglass,
+  Inbox,
+  Layers,
   Star,
+  Tag,
   Target,
   Trash2,
 } from 'lucide-react';
 import {toast} from 'sonner';
 import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
+import {IconButton} from '@/components/ui/icon-button';
 import {Input} from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {TaskCheckbox} from '@/features/tasks/components/TaskCheckbox';
 import {TaskPriorityIndicator} from '@/features/tasks/components/TaskPriority';
 import {TaskDescription} from '@/features/tasks/components/TaskDescription';
 import {SubtaskList} from '@/features/tasks/components/SubtaskList';
+import {LabelMultiSelect} from '@/features/labels/components/LabelMultiSelect';
+import {useLabelStore} from '@/features/labels/stores/labelStore';
+import {projectService} from '@/features/projects/services/projectService';
+import type {Section} from '@/features/projects/types/project';
+import {useProjectStore} from '@/features/projects/stores/projectStore';
 import type {Task, TaskPriority} from '@/features/tasks/types/task';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useUIStore} from '@/stores/uiStore';
@@ -29,15 +48,26 @@ import {
 } from '@/features/tasks/utils/taskValidation';
 import {cn} from '@/utils/cn';
 
+const INBOX_VALUE = '__inbox__';
+const NO_SECTION_VALUE = '__none__';
+
 export function TaskDetails({task}: {task: Task}) {
+  const navigate = useNavigate();
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(task.title);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [sections, setSections] = useState<Section[]>([]);
+
+  const projects = useProjectStore((state) => state.projects);
+  const assignLabelToTask = useLabelStore((state) => state.assignLabelToTask);
+  const removeLabelFromTask = useLabelStore((state) => state.removeLabelFromTask);
 
   const activityByTask = useTaskStore((state) => state.activityByTask);
   const loadTaskActivity = useTaskStore((state) => state.loadTaskActivity);
   const loadSubtasks = useTaskStore((state) => state.loadSubtasks);
   const updateTask = useTaskStore((state) => state.updateTask);
+  const moveTaskToProject = useTaskStore((state) => state.moveTaskToProject);
+  const moveTaskToSection = useTaskStore((state) => state.moveTaskToSection);
   const completeTask = useTaskStore((state) => state.completeTask);
   const reopenTask = useTaskStore((state) => state.reopenTask);
   const duplicateTask = useTaskStore((state) => state.duplicateTask);
@@ -53,9 +83,26 @@ export function TaskDetails({task}: {task: Task}) {
     void loadTaskActivity(task.id);
   }, [task.id, task.title, loadSubtasks, loadTaskActivity]);
 
+  useEffect(() => {
+    if (!task.projectId) {
+      setSections([]);
+      return;
+    }
+    let cancelled = false;
+    void projectService.getProjectSections(task.projectId).then((loaded) => {
+      if (!cancelled) {
+        setSections(loaded);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [task.projectId]);
+
   const activities = activityByTask[task.id] ?? [];
   const isCompleted = task.status === 'completed';
   const overdue = isTaskOverdue(task);
+  const currentLabelIds = task.labels.map((l) => l.id);
 
   const handleSaveTitle = async () => {
     const trimmed = titleDraft.trim();
@@ -107,6 +154,38 @@ export function TaskDetails({task}: {task: Task}) {
       toast.success(`Moved "${task.title}" to Trash`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Unable to delete task.');
+    }
+  };
+
+  const handleProjectChange = async (value: string) => {
+    const nextProjectId = value === INBOX_VALUE ? null : value;
+    try {
+      await moveTaskToProject(task.id, nextProjectId, null);
+      toast.success(nextProjectId ? 'Moved task to project' : 'Moved task to Inbox');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to move task.');
+    }
+  };
+
+  const handleSectionChange = async (value: string) => {
+    const nextSectionId = value === NO_SECTION_VALUE ? null : value;
+    try {
+      await moveTaskToSection(task.id, nextSectionId);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to update section.');
+    }
+  };
+
+  const handleLabelsChange = async (nextIds: string[]) => {
+    const added = nextIds.filter((id) => !currentLabelIds.includes(id));
+    const removed = currentLabelIds.filter((id) => !nextIds.includes(id));
+    try {
+      await Promise.all([
+        ...added.map((labelId) => assignLabelToTask(task.id, labelId)),
+        ...removed.map((labelId) => removeLabelFromTask(task.id, labelId)),
+      ]);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to update labels.');
     }
   };
 
@@ -213,6 +292,78 @@ export function TaskDetails({task}: {task: Task}) {
 
       {/* Metadata Grid */}
       <div className="divide-y divide-border-subtle rounded-lg border border-border-default bg-surface-card">
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 text-content-secondary shrink-0">
+            <FolderKanban className="h-3.5 w-3.5 text-content-muted" />
+            Project
+          </span>
+          <div className="flex items-center gap-1 min-w-0 max-w-52">
+            <Select
+              value={task.projectId ?? INBOX_VALUE}
+              onValueChange={(val) => void handleProjectChange(val)}
+            >
+              <SelectTrigger className="h-7 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={INBOX_VALUE}>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Inbox className="h-3 w-3 text-content-secondary" />
+                    Inbox
+                  </span>
+                </SelectItem>
+                {projects.map((proj) => (
+                  <SelectItem key={proj.id} value={proj.id}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="h-2 w-2 rounded-xs shrink-0"
+                        style={{backgroundColor: proj.color}}
+                      />
+                      {proj.name}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {task.projectId && (
+              <IconButton
+                label="Open project"
+                size="sm"
+                onClick={() => navigate(`/projects/${task.projectId}`)}
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+              </IconButton>
+            )}
+          </div>
+        </div>
+
+        {task.projectId && (
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 text-content-secondary shrink-0">
+              <Layers className="h-3.5 w-3.5 text-content-muted" />
+              Section
+            </span>
+            <div className="max-w-52 min-w-36">
+              <Select
+                value={task.sectionId ?? NO_SECTION_VALUE}
+                onValueChange={(val) => void handleSectionChange(val)}
+              >
+                <SelectTrigger className="h-7 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_SECTION_VALUE}>Unsectioned</SelectItem>
+                  {sections.map((section) => (
+                    <SelectItem key={section.id} value={section.id}>
+                      {section.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
           <span className="text-content-secondary">Priority</span>
           <TaskPriorityIndicator
@@ -278,6 +429,19 @@ export function TaskDetails({task}: {task: Task}) {
             <span className="text-content-muted">{task.actualDuration}m logged</span>
           </span>
         </div>
+      </div>
+
+      {/* Labels */}
+      <div className="rounded-lg border border-border-default bg-surface-card p-3.5 space-y-2">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-content-secondary">
+          <Tag className="h-3.5 w-3.5 text-content-muted" />
+          <span>Labels</span>
+        </div>
+        <LabelMultiSelect
+          selectedLabelIds={currentLabelIds}
+          onChange={(nextIds) => void handleLabelsChange(nextIds)}
+          compact
+        />
       </div>
 
       {/* Subtasks */}

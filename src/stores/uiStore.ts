@@ -1,22 +1,41 @@
 import {create} from 'zustand';
 import {persist} from 'zustand/middleware';
+import type {Project} from '@/features/projects/types/project';
 import type {Task} from '@/features/tasks/types/task';
 
 interface UIState {
   isQuickAddOpen: boolean;
   quickAddDefaultDueDate: string | null;
+  quickAddDefaultProjectId: string | null;
+  quickAddDefaultSectionId: string | null;
   isTaskEditorOpen: boolean;
   editingTask: Task | null;
   taskEditorDefaultDueDate: string | null;
+  taskEditorDefaultProjectId: string | null;
+  taskEditorDefaultSectionId: string | null;
   isAddProjectOpen: boolean;
+  editingProject: Project | null;
+  projectModalInitialTab: 'custom' | 'template';
   isHelpOpen: boolean;
   isShortcutsOpen: boolean;
   compactMode: boolean;
-  openQuickAdd: (defaultDueDate?: string | null) => void;
+  openQuickAdd: (
+    defaultDueDate?: string | null,
+    defaultProjectId?: string | null,
+    defaultSectionId?: string | null,
+  ) => void;
   closeQuickAdd: () => void;
-  openTaskEditor: (task?: Task | null, defaultDueDate?: string | null) => void;
+  openTaskEditor: (
+    task?: Task | null,
+    defaultDueDate?: string | null,
+    defaultProjectId?: string | null,
+    defaultSectionId?: string | null,
+  ) => void;
   closeTaskEditor: () => void;
-  openAddProject: () => void;
+  openAddProject: (options?: {
+    editingProject?: Project | null;
+    initialTab?: 'custom' | 'template';
+  }) => void;
   closeAddProject: () => void;
   openHelp: () => void;
   closeHelp: () => void;
@@ -31,30 +50,66 @@ export const useUIStore = create<UIState>()(
     (set) => ({
       isQuickAddOpen: false,
       quickAddDefaultDueDate: null,
+      quickAddDefaultProjectId: null,
+      quickAddDefaultSectionId: null,
       isTaskEditorOpen: false,
       editingTask: null,
       taskEditorDefaultDueDate: null,
+      taskEditorDefaultProjectId: null,
+      taskEditorDefaultSectionId: null,
       isAddProjectOpen: false,
+      editingProject: null,
+      projectModalInitialTab: 'custom',
       isHelpOpen: false,
       isShortcutsOpen: false,
       compactMode: false,
-      openQuickAdd: (defaultDueDate = null) =>
-        set({isQuickAddOpen: true, quickAddDefaultDueDate: defaultDueDate}),
-      closeQuickAdd: () => set({isQuickAddOpen: false, quickAddDefaultDueDate: null}),
-      openTaskEditor: (task = null, defaultDueDate = null) =>
+      openQuickAdd: (defaultDueDate = null, defaultProjectId = null, defaultSectionId = null) =>
+        set({
+          isQuickAddOpen: true,
+          quickAddDefaultDueDate: defaultDueDate,
+          quickAddDefaultProjectId: defaultProjectId,
+          quickAddDefaultSectionId: defaultSectionId,
+        }),
+      closeQuickAdd: () =>
+        set({
+          isQuickAddOpen: false,
+          quickAddDefaultDueDate: null,
+          quickAddDefaultProjectId: null,
+          quickAddDefaultSectionId: null,
+        }),
+      openTaskEditor: (
+        task = null,
+        defaultDueDate = null,
+        defaultProjectId = null,
+        defaultSectionId = null,
+      ) =>
         set({
           isTaskEditorOpen: true,
           editingTask: task,
           taskEditorDefaultDueDate: defaultDueDate,
+          taskEditorDefaultProjectId: defaultProjectId,
+          taskEditorDefaultSectionId: defaultSectionId,
         }),
       closeTaskEditor: () =>
         set({
           isTaskEditorOpen: false,
           editingTask: null,
           taskEditorDefaultDueDate: null,
+          taskEditorDefaultProjectId: null,
+          taskEditorDefaultSectionId: null,
         }),
-      openAddProject: () => set({isAddProjectOpen: true}),
-      closeAddProject: () => set({isAddProjectOpen: false}),
+      openAddProject: (options) =>
+        set({
+          isAddProjectOpen: true,
+          editingProject: options?.editingProject ?? null,
+          projectModalInitialTab: options?.initialTab ?? 'custom',
+        }),
+      closeAddProject: () =>
+        set({
+          isAddProjectOpen: false,
+          editingProject: null,
+          projectModalInitialTab: 'custom',
+        }),
       openHelp: () => set({isHelpOpen: true}),
       closeHelp: () => set({isHelpOpen: false}),
       openShortcuts: () => set({isShortcutsOpen: true}),
@@ -63,10 +118,16 @@ export const useUIStore = create<UIState>()(
         set({
           isQuickAddOpen: false,
           quickAddDefaultDueDate: null,
+          quickAddDefaultProjectId: null,
+          quickAddDefaultSectionId: null,
           isTaskEditorOpen: false,
           editingTask: null,
           taskEditorDefaultDueDate: null,
+          taskEditorDefaultProjectId: null,
+          taskEditorDefaultSectionId: null,
           isAddProjectOpen: false,
+          editingProject: null,
+          projectModalInitialTab: 'custom',
           isHelpOpen: false,
           isShortcutsOpen: false,
         }),

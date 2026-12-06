@@ -1,21 +1,14 @@
 import {useMemo} from 'react';
 import {useNavigate} from 'react-router-dom';
-import {
-  AlertCircle,
-  ArrowRight,
-  CalendarClock,
-  CheckCircle2,
-  Folder,
-  ListTodo,
-  Plus,
-} from 'lucide-react';
+import {AlertCircle, ArrowRight, CalendarClock, CheckCircle2, ListTodo, Plus} from 'lucide-react';
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card';
 import {Button} from '@/components/ui/button';
 import {SectionHeader} from '@/components/common/section-header';
 import {TaskList} from '@/features/tasks/components/TaskList';
 import {formatWorkspaceDate, getTimeOfDayGreeting} from '@/utils/date';
 import {getLocalTodayYmd} from '@/features/tasks/utils/taskValidation';
-import {DEMO_PROJECTS} from '@/services/demoData';
+import {ProjectIcon} from '@/features/projects/components/ProjectIcon';
+import {useProjectStore} from '@/features/projects/stores/projectStore';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useUIStore} from '@/stores/uiStore';
 import {cn} from '@/utils/cn';
@@ -25,7 +18,10 @@ export function DashboardPage() {
   const allTasks = useTaskStore((state) => state.allTasks);
   const todayTasks = useTaskStore((state) => state.todayTasks);
   const completedTasks = useTaskStore((state) => state.completedTasks);
+  const favoriteProjects = useProjectStore((state) => state.favoriteProjects);
+  const projects = useProjectStore((state) => state.projects);
   const openQuickAdd = useUIStore((state) => state.openQuickAdd);
+  const openAddProject = useUIStore((state) => state.openAddProject);
 
   const greeting = getTimeOfDayGreeting();
   const formattedDate = formatWorkspaceDate();
@@ -55,7 +51,7 @@ export function DashboardPage() {
   const completionRate =
     totalRootCount > 0 ? Math.round((completedTasks.length / totalRootCount) * 100) : 0;
 
-  const favoriteProjects = DEMO_PROJECTS.filter((project) => project.isFavorite);
+  const highlightedProjects = favoriteProjects.length > 0 ? favoriteProjects : projects.slice(0, 4);
 
   const overviewCards = [
     {
@@ -281,48 +277,73 @@ export function DashboardPage() {
           <Card>
             <CardHeader className="pb-3">
               <SectionHeader
-                title="Projects Preview"
-                subtitle="Full project CRUD arrives in Phase 3"
+                title={favoriteProjects.length > 0 ? 'Favorite Projects' : 'Active Projects'}
+                subtitle={
+                  favoriteProjects.length > 0
+                    ? 'Pinned projects for quick access'
+                    : 'Your active workspace projects'
+                }
                 action={
                   <button
                     type="button"
                     onClick={() => navigate('/projects')}
                     className="inline-flex items-center gap-1 text-xs font-medium text-accent-primary hover:text-accent-primary-hover transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    Projects
+                    All Projects
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 }
               />
             </CardHeader>
             <CardContent className="pt-0">
-              <div className="divide-y divide-border-subtle">
-                {favoriteProjects.map((project) => (
-                  <button
-                    key={project.id}
-                    type="button"
-                    onClick={() => navigate('/projects')}
-                    className="flex w-full items-start justify-between gap-3 py-3 px-2 -mx-2 rounded-md text-left hover:bg-surface-hover transition-colors cursor-pointer"
-                  >
-                    <div className="flex min-w-0 items-start gap-3">
-                      <Folder
-                        className="mt-0.5 h-4 w-4 shrink-0"
-                        style={{color: project.color}}
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-content-main truncate">
-                          {project.name}
-                        </p>
-                        <p className="mt-0.5 text-xs text-content-secondary line-clamp-2">
-                          {project.description}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="font-mono text-xs text-content-muted shrink-0">Phase 3</span>
-                  </button>
-                ))}
-              </div>
+              {highlightedProjects.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-border-default px-4 py-6 text-center space-y-2">
+                  <p className="text-sm font-medium text-content-main">No projects yet</p>
+                  <p className="text-xs text-content-secondary">
+                    Create a project or start from a template to organize tasks by milestone.
+                  </p>
+                  <Button size="sm" variant="secondary" onClick={() => openAddProject()}>
+                    <Plus className="h-3.5 w-3.5" />
+                    New Project
+                  </Button>
+                </div>
+              ) : (
+                <div className="divide-y divide-border-subtle">
+                  {highlightedProjects.map((project) => {
+                    const pct =
+                      project.taskCount > 0
+                        ? Math.round((project.completedTaskCount / project.taskCount) * 100)
+                        : 0;
+                    return (
+                      <button
+                        key={project.id}
+                        type="button"
+                        onClick={() => navigate(`/projects/${project.id}`)}
+                        className="flex w-full items-start justify-between gap-3 py-3 px-2 -mx-2 rounded-md text-left hover:bg-surface-hover transition-colors cursor-pointer"
+                      >
+                        <div className="flex min-w-0 items-start gap-3">
+                          <div className="mt-0.5">
+                            <ProjectIcon icon={project.icon} color={project.color} />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-content-main truncate">
+                              {project.name}
+                            </p>
+                            {project.description && (
+                              <p className="mt-0.5 text-xs text-content-secondary line-clamp-1">
+                                {project.description}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <span className="font-mono text-xs text-content-muted tabular-nums shrink-0">
+                          {project.completedTaskCount}/{project.taskCount} · {pct}%
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>

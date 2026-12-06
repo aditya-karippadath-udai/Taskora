@@ -8,10 +8,13 @@ import {UpcomingPage} from '@/features/upcoming/UpcomingPage';
 import {AnytimePage} from '@/features/anytime/AnytimePage';
 import {CompletedPage} from '@/features/completed/CompletedPage';
 import {ProjectsPage} from '@/features/projects/ProjectsPage';
+import {ProjectDetailPage} from '@/features/projects/ProjectDetailPage';
+import {LabelsPage} from '@/features/labels/LabelsPage';
 import {FavoritesPage} from '@/features/favorites/FavoritesPage';
 import {FiltersPage} from '@/features/filters/FiltersPage';
 import {SettingsPage} from '@/features/settings/SettingsPage';
 import {useNavigationStore} from '@/stores/navigationStore';
+import {useProjectStore} from '@/features/projects/stores/projectStore';
 import type {AppRouteId, BreadcrumbItem} from '@/types/navigation';
 
 interface RouteMeta {
@@ -56,6 +59,11 @@ const ROUTE_META_MAP: Record<string, RouteMeta> = {
     title: 'Projects',
     breadcrumbs: [{label: 'Workspace', path: '/'}, {label: 'Projects'}],
   },
+  '/labels': {
+    id: 'labels',
+    title: 'Labels',
+    breadcrumbs: [{label: 'Workspace', path: '/'}, {label: 'Labels'}],
+  },
   '/favorites': {
     id: 'favorites',
     title: 'Favorites',
@@ -63,8 +71,8 @@ const ROUTE_META_MAP: Record<string, RouteMeta> = {
   },
   '/filters': {
     id: 'filters',
-    title: 'Filters & Labels',
-    breadcrumbs: [{label: 'Workspace', path: '/'}, {label: 'Filters & Labels'}],
+    title: 'Filters',
+    breadcrumbs: [{label: 'Workspace', path: '/'}, {label: 'Filters'}],
   },
   '/settings': {
     id: 'settings',
@@ -76,11 +84,26 @@ const ROUTE_META_MAP: Record<string, RouteMeta> = {
 function NavigationSync() {
   const location = useLocation();
   const setNavigationState = useNavigationStore((state) => state.setNavigationState);
+  const projects = useProjectStore((state) => state.projects);
+  const archivedProjects = useProjectStore((state) => state.archivedProjects);
 
   useEffect(() => {
+    if (location.pathname.startsWith('/projects/')) {
+      const projectId = location.pathname.slice('/projects/'.length).split('/')[0];
+      const match =
+        projects.find((p) => p.id === projectId) ??
+        archivedProjects.find((p) => p.id === projectId);
+      const label = match?.name ?? 'Project';
+      setNavigationState('project_detail', label, [
+        {label: 'Projects', path: '/projects'},
+        {label},
+      ]);
+      return;
+    }
+
     const meta = ROUTE_META_MAP[location.pathname] ?? ROUTE_META_MAP['/'];
     setNavigationState(meta.id, meta.title, meta.breadcrumbs);
-  }, [location.pathname, setNavigationState]);
+  }, [location.pathname, projects, archivedProjects, setNavigationState]);
 
   return null;
 }
@@ -98,6 +121,8 @@ export function AppRouter() {
           <Route path="/anytime" element={<AnytimePage />} />
           <Route path="/completed" element={<CompletedPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
+          <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
+          <Route path="/labels" element={<LabelsPage />} />
           <Route path="/favorites" element={<FavoritesPage />} />
           <Route path="/filters" element={<FiltersPage />} />
           <Route path="/settings" element={<SettingsPage />} />

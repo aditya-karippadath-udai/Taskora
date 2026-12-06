@@ -16,6 +16,7 @@ import {
 } from '@dnd-kit/sortable';
 import {toast} from 'sonner';
 import {TaskItem} from '@/features/tasks/components/TaskItem';
+import {MoveToProjectDialog} from '@/features/tasks/components/MoveToProjectDialog';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
 import type {TaskMenuHandlers} from '@/features/tasks/components/TaskMenu';
 import type {
@@ -38,6 +39,7 @@ export interface TaskListProps {
   groupBy?: TaskGroupBy;
   priorityFilter?: PriorityFilter;
   enableReorder?: boolean;
+  showProjectContext?: boolean;
   highlightQuery?: string;
 }
 
@@ -48,9 +50,11 @@ export function TaskList({
   groupBy = 'none',
   priorityFilter = 'all',
   enableReorder = true,
+  showProjectContext = true,
   highlightQuery,
 }: TaskListProps) {
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
+  const [moveTarget, setMoveTarget] = useState<Task | null>(null);
 
   const selectedTaskId = useDetailsPanelStore((state) => state.selectedTaskId);
   const isDetailsOpen = useDetailsPanelStore((state) => state.isOpen);
@@ -148,6 +152,7 @@ export function TaskList({
   const menuHandlers: TaskMenuHandlers = {
     onOpenDetails: handleSelectTask,
     onEdit: (task) => openTaskEditor(task),
+    onMoveTo: (task) => setMoveTarget(task),
     onToggleComplete: (task) => void handleToggleComplete(task),
     onToggleFavorite: (task) => void handleToggleFavorite(task),
     onDuplicate: (task) => void handleDuplicate(task),
@@ -208,6 +213,7 @@ export function TaskList({
                       task={task}
                       isSelected={isDetailsOpen && selectedTaskId === task.id}
                       canDrag={canDrag}
+                      showProjectContext={showProjectContext}
                       highlightQuery={highlightQuery}
                       onSelect={handleSelectTask}
                       onToggleComplete={(t) => void handleToggleComplete(t)}
@@ -222,6 +228,16 @@ export function TaskList({
           </div>
         ))}
       </div>
+
+      <MoveToProjectDialog
+        task={moveTarget}
+        open={Boolean(moveTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setMoveTarget(null);
+          }
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

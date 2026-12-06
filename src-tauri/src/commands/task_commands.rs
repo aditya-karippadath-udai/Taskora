@@ -81,6 +81,33 @@ pub fn get_deleted_tasks(db: State<'_, DatabaseState>) -> Result<Vec<Task>, Stri
 }
 
 #[tauri::command]
+pub fn get_project_tasks(
+    db: State<'_, DatabaseState>,
+    project_id: String,
+) -> Result<Vec<Task>, String> {
+    task_service::get_project_tasks(&db, &project_id).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn get_section_tasks(
+    db: State<'_, DatabaseState>,
+    section_id: String,
+) -> Result<Vec<Task>, String> {
+    task_service::get_section_tasks(&db, &section_id).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn move_task_to_project(
+    db: State<'_, DatabaseState>,
+    task_id: String,
+    project_id: Option<String>,
+    section_id: Option<String>,
+) -> Result<Task, String> {
+    task_service::move_task_to_project(&db, &task_id, project_id, section_id)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
 pub fn search_tasks(
     db: State<'_, DatabaseState>,
     query: String,

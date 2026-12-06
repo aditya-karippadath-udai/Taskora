@@ -1,5 +1,6 @@
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use crate::database::queries::label_queries;
 use crate::models::{Task, TaskActivity, TaskStatus};
 
 const TASK_SELECT_COLUMNS: &str = "
@@ -55,7 +56,15 @@ fn map_task_row(row: &Row<'_>) -> rusqlite::Result<Task> {
         deleted_at: row.get(19)?,
         subtask_count: row.get(20)?,
         completed_subtask_count: row.get(21)?,
+        labels: Vec::new(),
     })
+}
+
+fn attach_labels(conn: &Connection, mut tasks: Vec<Task>) -> rusqlite::Result<Vec<Task>> {
+    for task in &mut tasks {
+        task.labels = label_queries::select_labels_for_task(conn, &task.id)?;
+    }
+    Ok(tasks)
 }
 
 pub fn next_position(conn: &Connection, parent_task_id: Option<&str>) -> rusqlite::Result<i32> {
@@ -119,7 +128,14 @@ pub fn insert_task(conn: &Connection, task: &Task) -> rusqlite::Result<()> {
 
 pub fn select_task_by_id(conn: &Connection, id: &str) -> rusqlite::Result<Option<Task>> {
     let sql = format!("SELECT {TASK_SELECT_COLUMNS} FROM tasks t WHERE t.id = ?1");
-    conn.query_row(&sql, params![id], map_task_row).optional()
+    let maybe_task = conn.query_row(&sql, params![id], map_task_row).optional()?;
+    match maybe_task {
+        Some(mut task) => {
+            task.labels = label_queries::select_labels_for_task(conn, &task.id)?;
+            Ok(Some(task))
+        }
+        None => Ok(None),
+    }
 }
 
 pub fn select_all_tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
@@ -131,7 +147,8 @@ pub fn select_all_tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], map_task_row)?;
-    rows.collect()
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
 }
 
 pub fn select_inbox_tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
@@ -146,7 +163,57 @@ pub fn select_inbox_tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], map_task_row)?;
-    rows.collect()
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
+}
+
+pub fn select_project_tasks(conn: &Connection, project_id: &str) -> rusqlite::Result<Vec<Task>> {
+    let sql = format!(
+        "SELECT {TASK_SELECT_COLUMNS}
+         FROM tasks t
+         WHERE t.deleted_at IS NULL
+           AND t.parent_task_id IS NULL
+           AND t.project_id = ?1
+         ORDER BY t.position ASC, t.created_at DESC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![project_id], map_task_row)?;
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
+}
+
+pub fn select_section_tasks(conn: &Connection, section_id: &str) -> rusqlite::Result<Vec<Task>> {
+    let sql = format!(
+        "SELECT {TASK_SELECT_COLUMNS}
+         FROM tasks t
+         WHERE t.deleted_at IS NULL
+           AND t.parent_task_id IS NULL
+           AND t.section_id = ?1
+         ORDER BY t.position ASC, t.created_at DESC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![section_id], map_task_row)?;
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
+}
+
+pub fn select_tasks_by_label(conn: &Connection, label_id: &str) -> rusqlite::Result<Vec<Task>> {
+    let sql = format!(
+        "SELECT {TASK_SELECT_COLUMNS}
+         FROM tasks t
+         INNER JOIN task_labels tl ON tl.task_id = t.id
+         WHERE tl.label_id = ?1
+           AND t.deleted_at IS NULL
+           AND t.parent_task_id IS NULL
+         ORDER BY
+           CASE WHEN t.status = 'todo' THEN 0 ELSE 1 END ASC,
+           t.priority ASC,
+           t.position ASC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![label_id], map_task_row)?;
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
 }
 
 pub fn select_overdue_tasks(conn: &Connection, today_local: &str) -> rusqlite::Result<Vec<Task>> {
@@ -162,7 +229,8 @@ pub fn select_overdue_tasks(conn: &Connection, today_local: &str) -> rusqlite::R
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![today_local], map_task_row)?;
-    rows.collect()
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
 }
 
 pub fn select_due_today_tasks(conn: &Connection, today_local: &str) -> rusqlite::Result<Vec<Task>> {
@@ -177,7 +245,8 @@ pub fn select_due_today_tasks(conn: &Connection, today_local: &str) -> rusqlite:
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![today_local], map_task_row)?;
-    rows.collect()
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
 }
 
 pub fn select_completed_today_tasks(
@@ -198,7 +267,8 @@ pub fn select_completed_today_tasks(
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![today_local], map_task_row)?;
-    rows.collect()
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
 }
 
 pub fn select_anytime_tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
@@ -213,7 +283,8 @@ pub fn select_anytime_tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], map_task_row)?;
-    rows.collect()
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
 }
 
 pub fn select_completed_tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
@@ -227,11 +298,11 @@ pub fn select_completed_tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> 
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], map_task_row)?;
-    rows.collect()
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
 }
 
 pub fn select_deleted_tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
-    // Show top-level deleted items or items whose parent is not deleted
     let sql = format!(
         "SELECT {TASK_SELECT_COLUMNS}
          FROM tasks t
@@ -246,7 +317,8 @@ pub fn select_deleted_tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], map_task_row)?;
-    rows.collect()
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
 }
 
 pub fn select_subtasks(conn: &Connection, parent_task_id: &str) -> rusqlite::Result<Vec<Task>> {
@@ -259,7 +331,8 @@ pub fn select_subtasks(conn: &Connection, parent_task_id: &str) -> rusqlite::Res
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![parent_task_id], map_task_row)?;
-    rows.collect()
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
 }
 
 pub fn select_descendant_ids(conn: &Connection, root_id: &str) -> rusqlite::Result<Vec<String>> {
@@ -351,6 +424,48 @@ pub fn update_task_record(conn: &Connection, task: &Task) -> rusqlite::Result<()
     Ok(())
 }
 
+pub fn update_tree_project_and_section(
+    conn: &Connection,
+    ids: &[String],
+    project_id: Option<&str>,
+    section_id: Option<&str>,
+    updated_at: &str,
+) -> rusqlite::Result<()> {
+    for id in ids {
+        conn.execute(
+            "
+            UPDATE tasks
+            SET project_id = ?2,
+                section_id = ?3,
+                updated_at = ?4
+            WHERE id = ?1
+            ",
+            params![id, project_id, section_id, updated_at],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn update_tree_section(
+    conn: &Connection,
+    ids: &[String],
+    section_id: Option<&str>,
+    updated_at: &str,
+) -> rusqlite::Result<()> {
+    for id in ids {
+        conn.execute(
+            "
+            UPDATE tasks
+            SET section_id = ?2,
+                updated_at = ?3
+            WHERE id = ?1
+            ",
+            params![id, section_id, updated_at],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn soft_delete_tree(
     conn: &Connection,
     ids: &[String],
@@ -426,7 +541,8 @@ pub fn search_tasks(conn: &Connection, pattern: &str) -> rusqlite::Result<Vec<Ta
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![like_pattern], map_task_row)?;
-    rows.collect()
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
 }
 
 pub fn insert_activity(conn: &Connection, activity: &TaskActivity) -> rusqlite::Result<()> {
