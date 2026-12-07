@@ -151,6 +151,7 @@ export function CalendarView({
 
   const openTaskPanel = useDetailsPanelStore((state) => state.openTaskPanel);
   const openTaskEditor = useUIStore((state) => state.openTaskEditor);
+  const openQuickAdd = useUIStore((state) => state.openQuickAdd);
 
   const todayYmd = getLocalTodayYmd();
 
@@ -374,6 +375,14 @@ export function CalendarView({
             ))}
           </div>
 
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => openQuickAdd(selectedDateYmd)}
+          >
+            Quick Add
+          </Button>
           <Button
             type="button"
             size="sm"

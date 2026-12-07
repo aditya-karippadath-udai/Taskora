@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import {Inbox, Plus, Star, Trash2} from 'lucide-react';
+import {AlertTriangle, Inbox, Plus, Sparkles, Star, Trash2} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
@@ -28,6 +28,7 @@ import {
   validateTimeString,
 } from '@/features/tasks/utils/taskValidation';
 import {SubtaskList} from '@/features/tasks/components/SubtaskList';
+import {naturalLanguageService} from '@/features/tasks/services/naturalLanguageService';
 
 const INBOX_VALUE = '__inbox__';
 const NO_SECTION_VALUE = '__none__';
@@ -79,6 +80,10 @@ export function TaskForm({
   // Draft subtasks for new task creation
   const [draftSubtasks, setDraftSubtasks] = useState<string[]>([]);
   const [newSubtaskText, setNewSubtaskText] = useState('');
+
+  const [nlSentence, setNlSentence] = useState('');
+  const [nlWarnings, setNlWarnings] = useState<string[]>([]);
+  const [isParsingNl, setIsParsingNl] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -185,8 +190,110 @@ export function TaskForm({
     }
   };
 
+  const handleParseSentenceIntoForm = async () => {
+    const trimmed = nlSentence.trim();
+    if (!trimmed) {
+      return;
+    }
+    setIsParsingNl(true);
+    setError(null);
+    try {
+      const parsed = await naturalLanguageService.previewTask(nlSentence, {
+        defaultDueDate,
+        defaultProjectId,
+        defaultSectionId,
+      });
+      setTitle(parsed.title);
+      if (parsed.description !== null) {
+        setDescription(parsed.description);
+      }
+      if (parsed.priority !== null) {
+        setPriority(parsed.priority);
+      }
+      if (parsed.dueDate !== null) {
+        setDueDate(parsed.dueDate);
+      }
+      if (parsed.dueTime !== null) {
+        setDueTime(parsed.dueTime);
+      }
+      if (parsed.deadline !== null) {
+        setDeadline(parsed.deadline);
+      }
+      if (parsed.estimatedDuration !== null) {
+        setEstimatedDuration(String(parsed.estimatedDuration));
+      }
+      if (parsed.isFavorite) {
+        setIsFavorite(true);
+      }
+      if (parsed.projectId) {
+        setSelectedProjectId(parsed.projectId);
+        setSelectedSectionId(parsed.sectionId ?? NO_SECTION_VALUE);
+      }
+      if (parsed.labelIds.length > 0) {
+        setSelectedLabelIds(parsed.labelIds);
+      }
+      if (parsed.subtasks.length > 0) {
+        setDraftSubtasks(parsed.subtasks);
+      }
+      setNlWarnings(parsed.warnings);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to parse sentence.');
+    } finally {
+      setIsParsingNl(false);
+    }
+  };
+
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      {!isEditing && (
+        <div className="space-y-2 rounded-lg border border-border-default bg-surface-secondary/35 p-3">
+          <div className="flex items-center justify-between">
+            <label
+              htmlFor="task-form-nl-input"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-content-secondary"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-accent-primary" />
+              Fill from Natural Language
+            </label>
+            <span className="text-[11px] text-content-muted">Review fields before saving</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Input
+              id="task-form-nl-input"
+              value={nlSentence}
+              onChange={(e) => setNlSentence(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleParseSentenceIntoForm();
+                }
+              }}
+              placeholder="e.g. Prepare for Java interview next Monday, high priority"
+              className="h-8 text-xs"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={!nlSentence.trim() || isParsingNl}
+              onClick={() => void handleParseSentenceIntoForm()}
+            >
+              {isParsingNl ? 'Parsing...' : 'Parse & Fill'}
+            </Button>
+          </div>
+          {nlWarnings.length > 0 && (
+            <div className="space-y-1 text-[11px] text-status-warning">
+              {nlWarnings.map((w, idx) => (
+                <div key={`${w}-${idx}`} className="flex items-center gap-1.5">
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                  <span>{w}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 1. Title */}
       <div className="space-y-1.5">
         <label htmlFor="task-form-title" className="text-xs font-medium text-content-secondary">

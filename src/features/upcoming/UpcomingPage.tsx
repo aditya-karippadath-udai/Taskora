@@ -1,5 +1,13 @@
 import {useEffect, useMemo, useState} from 'react';
-import {AlertCircle, CalendarCheck2, CalendarDays, CalendarRange, List, Plus} from 'lucide-react';
+import {
+  AlertCircle,
+  CalendarCheck2,
+  CalendarDays,
+  CalendarRange,
+  List,
+  Plus,
+  Sparkles,
+} from 'lucide-react';
 import {toast} from 'sonner';
 import {PageHeader} from '@/components/common/page-header';
 import {EmptyState} from '@/components/common/empty-state';
@@ -30,6 +38,7 @@ export function UpcomingPage() {
   const createTask = useTaskStore((state) => state.createTask);
   const bulkUpdateTasks = useTaskStore((state) => state.bulkUpdateTasks);
   const openTaskEditor = useUIStore((state) => state.openTaskEditor);
+  const openQuickAdd = useUIStore((state) => state.openQuickAdd);
 
   const todayYmd = getLocalTodayYmd();
   const tomorrowYmd = addDaysLocalYmd(1);
@@ -150,6 +159,10 @@ export function UpcomingPage() {
               </button>
             </div>
 
+            <Button variant="secondary" size="sm" onClick={() => openQuickAdd(tomorrowYmd)}>
+              <Sparkles className="h-3.5 w-3.5" />
+              Quick Add
+            </Button>
             <Button variant="primary" size="sm" onClick={() => openTaskEditor(null, tomorrowYmd)}>
               <Plus className="h-4 w-4" />
               Schedule Task

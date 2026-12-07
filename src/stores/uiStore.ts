@@ -8,6 +8,7 @@ interface UIState {
   quickAddDefaultDueDate: string | null;
   quickAddDefaultProjectId: string | null;
   quickAddDefaultSectionId: string | null;
+  quickAddInitialText: string | null;
   isTaskEditorOpen: boolean;
   editingTask: Task | null;
   taskEditorDefaultDueDate: string | null;
@@ -23,6 +24,7 @@ interface UIState {
     defaultDueDate?: string | null,
     defaultProjectId?: string | null,
     defaultSectionId?: string | null,
+    initialText?: string | null,
   ) => void;
   closeQuickAdd: () => void;
   openTaskEditor: (
@@ -52,6 +54,7 @@ export const useUIStore = create<UIState>()(
       quickAddDefaultDueDate: null,
       quickAddDefaultProjectId: null,
       quickAddDefaultSectionId: null,
+      quickAddInitialText: null,
       isTaskEditorOpen: false,
       editingTask: null,
       taskEditorDefaultDueDate: null,
@@ -63,12 +66,18 @@ export const useUIStore = create<UIState>()(
       isHelpOpen: false,
       isShortcutsOpen: false,
       compactMode: false,
-      openQuickAdd: (defaultDueDate = null, defaultProjectId = null, defaultSectionId = null) =>
+      openQuickAdd: (
+        defaultDueDate = null,
+        defaultProjectId = null,
+        defaultSectionId = null,
+        initialText = null,
+      ) =>
         set({
           isQuickAddOpen: true,
           quickAddDefaultDueDate: defaultDueDate,
           quickAddDefaultProjectId: defaultProjectId,
           quickAddDefaultSectionId: defaultSectionId,
+          quickAddInitialText: initialText,
         }),
       closeQuickAdd: () =>
         set({
@@ -76,6 +85,7 @@ export const useUIStore = create<UIState>()(
           quickAddDefaultDueDate: null,
           quickAddDefaultProjectId: null,
           quickAddDefaultSectionId: null,
+          quickAddInitialText: null,
         }),
       openTaskEditor: (
         task = null,
@@ -120,6 +130,7 @@ export const useUIStore = create<UIState>()(
           quickAddDefaultDueDate: null,
           quickAddDefaultProjectId: null,
           quickAddDefaultSectionId: null,
+          quickAddInitialText: null,
           isTaskEditorOpen: false,
           editingTask: null,
           taskEditorDefaultDueDate: null,

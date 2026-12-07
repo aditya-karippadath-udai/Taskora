@@ -154,6 +154,7 @@ pub fn create_project(
         let persisted = project_queries::select_project_by_id(&tx, &project.id)?
             .ok_or(ProjectServiceError::Database)?;
         tx.commit()?;
+        crate::services::natural_language::invalidate_reference_cache();
         Ok(persisted)
     })
 }
@@ -243,6 +244,7 @@ pub fn update_project(
         let updated = project_queries::select_project_by_id(&tx, &existing.id)?
             .ok_or(ProjectServiceError::Database)?;
         tx.commit()?;
+        crate::services::natural_language::invalidate_reference_cache();
         Ok(updated)
     })
 }
@@ -265,6 +267,7 @@ pub fn archive_project(db: &DatabaseState, id: &str) -> Result<Project, ProjectS
         let updated = project_queries::select_project_by_id(&tx, &existing.id)?
             .ok_or(ProjectServiceError::Database)?;
         tx.commit()?;
+        crate::services::natural_language::invalidate_reference_cache();
         Ok(updated)
     })
 }
@@ -285,6 +288,7 @@ pub fn restore_project(db: &DatabaseState, id: &str) -> Result<Project, ProjectS
         let updated = project_queries::select_project_by_id(&tx, &existing.id)?
             .ok_or(ProjectServiceError::Database)?;
         tx.commit()?;
+        crate::services::natural_language::invalidate_reference_cache();
         Ok(updated)
     })
 }
@@ -313,6 +317,7 @@ pub fn delete_project(
         }
         project_queries::soft_delete_project(&tx, id, &now)?;
         tx.commit()?;
+        crate::services::natural_language::invalidate_reference_cache();
         Ok(())
     })
 }
@@ -327,6 +332,7 @@ pub fn permanently_delete_project(db: &DatabaseState, id: &str) -> Result<(), Pr
             return Err(ProjectServiceError::NotFound("Project not found.".to_string()));
         }
         tx.commit()?;
+        crate::services::natural_language::invalidate_reference_cache();
         Ok(())
     })
 }
@@ -412,6 +418,7 @@ pub fn duplicate_project(db: &DatabaseState, id: &str) -> Result<Project, Projec
         let persisted = project_queries::select_project_by_id(&tx, &new_project_id)?
             .ok_or(ProjectServiceError::Database)?;
         tx.commit()?;
+        crate::services::natural_language::invalidate_reference_cache();
         Ok(persisted)
     })
 }
@@ -488,6 +495,7 @@ pub fn create_section(
         let persisted = section_queries::select_section_by_id(&tx, &section.id)?
             .ok_or(ProjectServiceError::Database)?;
         tx.commit()?;
+        crate::services::natural_language::invalidate_reference_cache();
         Ok(persisted)
     })
 }
@@ -530,6 +538,7 @@ pub fn update_section(
         let updated = section_queries::select_section_by_id(&tx, &existing.id)?
             .ok_or(ProjectServiceError::Database)?;
         tx.commit()?;
+        crate::services::natural_language::invalidate_reference_cache();
         Ok(updated)
     })
 }
@@ -544,6 +553,7 @@ pub fn delete_section(db: &DatabaseState, id: &str) -> Result<(), ProjectService
             return Err(ProjectServiceError::NotFound("Section not found.".to_string()));
         }
         tx.commit()?;
+        crate::services::natural_language::invalidate_reference_cache();
         Ok(())
     })
 }
@@ -647,6 +657,7 @@ pub fn create_project_from_template(
         let persisted = project_queries::select_project_by_id(&tx, &project_id)?
             .ok_or(ProjectServiceError::Database)?;
         tx.commit()?;
+        crate::services::natural_language::invalidate_reference_cache();
         Ok(persisted)
     })
 }

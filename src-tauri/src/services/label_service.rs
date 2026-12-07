@@ -108,6 +108,7 @@ pub fn create_label(
         let persisted = label_queries::select_label_by_id(&tx, &label.id)?
             .ok_or(LabelServiceError::Database)?;
         tx.commit()?;
+        crate::services::natural_language::invalidate_reference_cache();
         Ok(persisted)
     })
 }
@@ -148,6 +149,7 @@ pub fn update_label(
         let updated = label_queries::select_label_by_id(&tx, &existing.id)?
             .ok_or(LabelServiceError::Database)?;
         tx.commit()?;
+        crate::services::natural_language::invalidate_reference_cache();
         Ok(updated)
     })
 }
@@ -160,6 +162,7 @@ pub fn delete_label(db: &DatabaseState, id: &str) -> Result<(), LabelServiceErro
             return Err(LabelServiceError::NotFound("Label not found.".to_string()));
         }
         tx.commit()?;
+        crate::services::natural_language::invalidate_reference_cache();
         Ok(())
     })
 }

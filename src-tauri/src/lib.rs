@@ -96,6 +96,11 @@ pub fn run() {
             commands::workspace_commands::create_saved_filter,
             commands::workspace_commands::update_saved_filter,
             commands::workspace_commands::delete_saved_filter,
+            commands::natural_language::parse_natural_language_task,
+            commands::natural_language::preview_natural_language_task,
+            commands::natural_language::resolve_natural_language_references,
+            commands::natural_language::preview_natural_language_update,
+            commands::natural_language::apply_natural_language_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Taskora desktop application");

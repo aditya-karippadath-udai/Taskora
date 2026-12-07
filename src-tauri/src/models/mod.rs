@@ -1,4 +1,5 @@
 pub mod label;
+pub mod parsed_task;
 pub mod project;
 pub mod system;
 pub mod task;
@@ -6,6 +7,11 @@ pub mod workspace;
 
 pub use crate::models::system::{AppRuntimeInfo, HealthCheckResponse};
 pub use label::{CreateLabelInput, Label, UpdateLabelInput};
+pub use parsed_task::{
+    ApplyNaturalLanguageUpdateInput, DateOrder, LabelCandidate, NaturalLanguageUpdateChange,
+    NaturalLanguageUpdatePreview, ParseContextInput, ParsedConfidence, ParsedTask,
+    ProjectCandidate, SectionCandidate,
+};
 pub use project::{
     CreateProjectFromTemplateInput, CreateProjectInput, CreateSectionInput, DeleteProjectMode,
     Project, ProjectStatistics, ProjectTemplate, ProjectViewType, ReorderProjectsInput,

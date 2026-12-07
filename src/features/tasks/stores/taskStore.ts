@@ -1,5 +1,7 @@
 import {create} from 'zustand';
 import {taskService} from '@/features/tasks/services/taskService';
+import {naturalLanguageService} from '@/features/tasks/services/naturalLanguageService';
+import type {ApplyNaturalLanguageUpdateInput} from '@/features/tasks/types/parsedTask';
 import {workspaceService} from '@/features/workspace/services/workspaceService';
 import type {
   BulkUpdateTasksInput,
@@ -74,6 +76,7 @@ interface TaskStoreState {
 
   createTask: (input: CreateTaskInput) => Promise<Task>;
   updateTask: (input: UpdateTaskInput) => Promise<Task>;
+  applyNaturalLanguageUpdate: (input: ApplyNaturalLanguageUpdateInput) => Promise<Task>;
   moveTaskToProject: (
     taskId: string,
     projectId: string | null,
@@ -291,6 +294,18 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
   updateTask: async (input) => {
     const prev = await taskService.getTask(input.id).catch(() => null);
     const updated = await taskService.updateTask(input);
+    await get().refreshAllViews();
+    if (updated.parentTaskId) {
+      await get().loadSubtasks(updated.parentTaskId);
+    }
+    await get().loadTaskActivity(updated.id);
+    await syncLoadedProjectsAndLabels([prev?.projectId, updated.projectId]);
+    return updated;
+  },
+
+  applyNaturalLanguageUpdate: async (input) => {
+    const prev = await taskService.getTask(input.taskId).catch(() => null);
+    const updated = await naturalLanguageService.applyUpdate(input);
     await get().refreshAllViews();
     if (updated.parentTaskId) {
       await get().loadSubtasks(updated.parentTaskId);

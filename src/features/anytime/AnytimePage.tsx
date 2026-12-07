@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useState} from 'react';
-import {Layers, Plus} from 'lucide-react';
+import {Layers, Plus, Sparkles} from 'lucide-react';
 import {toast} from 'sonner';
 import {PageHeader} from '@/components/common/page-header';
 import {EmptyState} from '@/components/common/empty-state';
@@ -40,6 +40,7 @@ export function AnytimePage() {
   const projects = useProjectStore((state) => state.projects);
   const labels = useLabelStore((state) => state.labels);
   const openTaskEditor = useUIStore((state) => state.openTaskEditor);
+  const openQuickAdd = useUIStore((state) => state.openQuickAdd);
 
   const prefs = useViewPreferencesStore(
     (state) => state.prefsByScope[SCOPE_KEY] ?? createDefaultViewPreferences(SCOPE_KEY),
@@ -103,10 +104,16 @@ export function AnytimePage() {
         description="Incomplete tasks without a fixed due date, ready whenever you have capacity."
         meta={`${anytimeTasks.length} unscheduled ${anytimeTasks.length === 1 ? 'task' : 'tasks'}`}
         actions={
-          <Button variant="primary" size="sm" onClick={() => openTaskEditor(null, null)}>
-            <Plus className="h-4 w-4" />
-            New Unscheduled Task
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={() => openQuickAdd(null)}>
+              <Sparkles className="h-3.5 w-3.5" />
+              Quick Add
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => openTaskEditor(null, null)}>
+              <Plus className="h-4 w-4" />
+              New Unscheduled Task
+            </Button>
+          </div>
         }
       />
 
@@ -115,9 +122,24 @@ export function AnytimePage() {
           <Input
             value={inlineTitle}
             onChange={(e) => setInlineTitle(e.target.value)}
-            placeholder="Add an unscheduled task and press Enter..."
+            placeholder="Add an unscheduled task or sentence..."
             disabled={isCreating}
           />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            title="Parse sentence in Natural Language Quick Add"
+            disabled={!inlineTitle.trim()}
+            onClick={() => {
+              const sentence = inlineTitle;
+              setInlineTitle('');
+              openQuickAdd(null, null, null, sentence);
+            }}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Parse
+          </Button>
           <Button type="submit" variant="secondary" disabled={isCreating || !inlineTitle.trim()}>
             Add
           </Button>

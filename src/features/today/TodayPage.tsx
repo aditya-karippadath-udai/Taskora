@@ -1,5 +1,13 @@
 import {useEffect, useMemo, useState} from 'react';
-import {AlertCircle, CalendarCheck2, CalendarDays, CheckCircle2, Clock, Plus} from 'lucide-react';
+import {
+  AlertCircle,
+  CalendarCheck2,
+  CalendarDays,
+  CheckCircle2,
+  Clock,
+  Plus,
+  Sparkles,
+} from 'lucide-react';
 import {toast} from 'sonner';
 import {PageHeader} from '@/components/common/page-header';
 import {EmptyState} from '@/components/common/empty-state';
@@ -41,6 +49,7 @@ export function TodayPage() {
   const refreshAllViews = useTaskStore((state) => state.refreshAllViews);
 
   const openTaskEditor = useUIStore((state) => state.openTaskEditor);
+  const openQuickAdd = useUIStore((state) => state.openQuickAdd);
   const prefs = useViewPreferencesStore(
     (state) => state.prefsByScope[SCOPE_KEY] ?? createDefaultViewPreferences(SCOPE_KEY),
   );
@@ -121,10 +130,16 @@ export function TodayPage() {
         description={`Daily focus agenda for ${formatWorkspaceDate()}.`}
         meta={`${todayTasks.completedToday.length}/${totalDailyWithCompleted} completed today · ${todayTasks.overdue.length} overdue`}
         actions={
-          <Button variant="primary" size="sm" onClick={() => openTaskEditor(null, todayYmd)}>
-            <Plus className="h-4 w-4" />
-            Add for Today
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={() => openQuickAdd(todayYmd)}>
+              <Sparkles className="h-3.5 w-3.5" />
+              Quick Add
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => openTaskEditor(null, todayYmd)}>
+              <Plus className="h-4 w-4" />
+              Add for Today
+            </Button>
+          </div>
         }
       />
 
@@ -136,6 +151,21 @@ export function TodayPage() {
           placeholder="Add a task scheduled for today and press Enter..."
           disabled={isCreating}
         />
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          title="Parse sentence with Today context"
+          disabled={!inlineTitle.trim()}
+          onClick={() => {
+            const sentence = inlineTitle;
+            setInlineTitle('');
+            openQuickAdd(todayYmd, null, null, sentence);
+          }}
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          Parse
+        </Button>
         <Button type="submit" variant="secondary" disabled={isCreating || !inlineTitle.trim()}>
           Schedule Today
         </Button>

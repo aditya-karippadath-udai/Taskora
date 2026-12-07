@@ -26,6 +26,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {toast} from 'sonner';
@@ -49,6 +50,7 @@ import {useProjectStore} from '@/features/projects/stores/projectStore';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
 import {useSelectionStore} from '@/stores/selectionStore';
+import {useUIStore} from '@/stores/uiStore';
 import {useViewPreferencesStore} from '@/stores/viewPreferencesStore';
 import {validateSectionName} from '@/features/projects/utils/projectMeta';
 import {cn} from '@/utils/cn';
@@ -125,6 +127,7 @@ export function ProjectListView({
   const createTask = useTaskStore((state) => state.createTask);
   const moveTaskToSection = useTaskStore((state) => state.moveTaskToSection);
   const reorderTasks = useTaskStore((state) => state.reorderTasks);
+  const openQuickAdd = useUIStore((state) => state.openQuickAdd);
 
   const {
     deleteTarget: deleteTaskTarget,
@@ -580,6 +583,22 @@ export function ProjectListView({
                         autoFocus
                         className="h-8 text-sm"
                       />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={!inlineTaskTitle.trim()}
+                        title="Parse sentence in Quick Add with this section context"
+                        onClick={() => {
+                          const sentence = inlineTaskTitle;
+                          setInlineTaskTitle('');
+                          setInlineTaskSectionId(undefined);
+                          openQuickAdd(null, project.id, section.id, sentence);
+                        }}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Parse
+                      </Button>
                       <Button
                         type="submit"
                         size="sm"

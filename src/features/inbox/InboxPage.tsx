@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useState} from 'react';
-import {Inbox, Plus} from 'lucide-react';
+import {Inbox, Plus, Sparkles} from 'lucide-react';
 import {toast} from 'sonner';
 import {PageHeader} from '@/components/common/page-header';
 import {EmptyState} from '@/components/common/empty-state';
@@ -37,6 +37,7 @@ export function InboxPage() {
   const refreshAllViews = useTaskStore((state) => state.refreshAllViews);
 
   const openTaskEditor = useUIStore((state) => state.openTaskEditor);
+  const openQuickAdd = useUIStore((state) => state.openQuickAdd);
 
   const prefs = useViewPreferencesStore(
     (state) => state.prefsByScope[SCOPE_KEY] ?? createDefaultViewPreferences(SCOPE_KEY),
@@ -92,10 +93,16 @@ export function InboxPage() {
         description="Default destination for newly captured tasks, quick thoughts, and incoming work."
         meta={`${inboxTasks.length} active ${inboxTasks.length === 1 ? 'task' : 'tasks'}`}
         actions={
-          <Button variant="primary" size="sm" onClick={() => openTaskEditor(null, null)}>
-            <Plus className="h-4 w-4" />
-            New Task
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={() => openQuickAdd(null)}>
+              <Sparkles className="h-3.5 w-3.5" />
+              Quick Add
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => openTaskEditor(null, null)}>
+              <Plus className="h-4 w-4" />
+              New Task
+            </Button>
+          </div>
         }
       />
 
@@ -105,9 +112,24 @@ export function InboxPage() {
           <Input
             value={inlineTitle}
             onChange={(e) => setInlineTitle(e.target.value)}
-            placeholder="Add a task directly to Inbox and press Enter..."
+            placeholder="Add a task or sentence to Inbox..."
             disabled={isCreating}
           />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            title="Parse sentence in Natural Language Quick Add"
+            disabled={!inlineTitle.trim()}
+            onClick={() => {
+              const sentence = inlineTitle;
+              setInlineTitle('');
+              openQuickAdd(null, null, null, sentence);
+            }}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Parse
+          </Button>
           <Button type="submit" variant="secondary" disabled={isCreating || !inlineTitle.trim()}>
             Add
           </Button>

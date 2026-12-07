@@ -1,6 +1,8 @@
 import {useEffect, useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {
+  AlertTriangle,
+  ArrowRight,
   CalendarDays,
   Clock,
   Copy,
@@ -11,6 +13,7 @@ import {
   Hourglass,
   Inbox,
   Layers,
+  Sparkles,
   Star,
   Tag,
   Target,
@@ -38,6 +41,11 @@ import {projectService} from '@/features/projects/services/projectService';
 import type {Section} from '@/features/projects/types/project';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
 import type {Task, TaskPriority} from '@/features/tasks/types/task';
+import type {
+  ApplyNaturalLanguageUpdateInput,
+  NaturalLanguageUpdatePreview,
+} from '@/features/tasks/types/parsedTask';
+import {naturalLanguageService} from '@/features/tasks/services/naturalLanguageService';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useUIStore} from '@/stores/uiStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
@@ -57,6 +65,11 @@ export function TaskDetails({task}: {task: Task}) {
   const [titleDraft, setTitleDraft] = useState(task.title);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [sections, setSections] = useState<Section[]>([]);
+  const [nlUpdateOpen, setNlUpdateOpen] = useState(false);
+  const [nlUpdateText, setNlUpdateText] = useState('');
+  const [nlPreview, setNlPreview] = useState<NaturalLanguageUpdatePreview | null>(null);
+  const [isPreviewingNl, setIsPreviewingNl] = useState(false);
+  const [isApplyingNl, setIsApplyingNl] = useState(false);
 
   const projects = useProjectStore((state) => state.projects);
   const assignLabelToTask = useLabelStore((state) => state.assignLabelToTask);
@@ -66,6 +79,7 @@ export function TaskDetails({task}: {task: Task}) {
   const loadTaskActivity = useTaskStore((state) => state.loadTaskActivity);
   const loadSubtasks = useTaskStore((state) => state.loadSubtasks);
   const updateTask = useTaskStore((state) => state.updateTask);
+  const applyNaturalLanguageUpdate = useTaskStore((state) => state.applyNaturalLanguageUpdate);
   const moveTaskToProject = useTaskStore((state) => state.moveTaskToProject);
   const moveTaskToSection = useTaskStore((state) => state.moveTaskToSection);
   const completeTask = useTaskStore((state) => state.completeTask);
@@ -79,6 +93,8 @@ export function TaskDetails({task}: {task: Task}) {
   useEffect(() => {
     setTitleDraft(task.title);
     setIsEditingTitle(false);
+    setNlUpdateText('');
+    setNlPreview(null);
     void loadSubtasks(task.id);
     void loadTaskActivity(task.id);
   }, [task.id, task.title, loadSubtasks, loadTaskActivity]);
@@ -189,6 +205,69 @@ export function TaskDetails({task}: {task: Task}) {
     }
   };
 
+  const handlePreviewNlUpdate = async () => {
+    const trimmed = nlUpdateText.trim();
+    if (!trimmed) {
+      return;
+    }
+    setIsPreviewingNl(true);
+    try {
+      const preview = await naturalLanguageService.previewUpdate(task.id, nlUpdateText);
+      setNlPreview(preview);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to parse update command.');
+    } finally {
+      setIsPreviewingNl(false);
+    }
+  };
+
+  const handleConfirmNlUpdate = async () => {
+    if (!nlPreview || nlPreview.changes.length === 0) {
+      return;
+    }
+
+    let nextLabelIds: string[] | undefined;
+    if (nlPreview.addLabelIds.length > 0 || nlPreview.removeLabelIds.length > 0) {
+      const merged = new Set(currentLabelIds);
+      for (const id of nlPreview.addLabelIds) {
+        merged.add(id);
+      }
+      for (const id of nlPreview.removeLabelIds) {
+        merged.delete(id);
+      }
+      nextLabelIds = Array.from(merged);
+    }
+
+    const payload: ApplyNaturalLanguageUpdateInput = {
+      taskId: task.id,
+      title: nlPreview.proposedTitle ?? undefined,
+      description: nlPreview.proposedDescription,
+      priority: nlPreview.proposedPriority ?? undefined,
+      dueDate: nlPreview.proposedDueDate,
+      dueTime: nlPreview.proposedDueTime,
+      deadline: nlPreview.proposedDeadline,
+      estimatedDuration: nlPreview.proposedEstimatedDuration,
+      isFavorite: nlPreview.proposedIsFavorite ?? undefined,
+      projectId: nlPreview.proposedProjectId,
+      sectionId: nlPreview.proposedSectionId,
+      labelIds: nextLabelIds,
+    };
+
+    setIsApplyingNl(true);
+    try {
+      const updated = await applyNaturalLanguageUpdate(payload);
+      openTaskPanel(updated);
+      setNlUpdateText('');
+      setNlPreview(null);
+      setNlUpdateOpen(false);
+      toast.success('Updated task from natural-language command');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to apply task changes.');
+    } finally {
+      setIsApplyingNl(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Row: Checkbox, Title, Favorite */}
@@ -268,6 +347,19 @@ export function TaskDetails({task}: {task: Task}) {
           <Edit3 className="h-3.5 w-3.5" />
           Edit
         </Button>
+        <Button
+          size="sm"
+          variant={nlUpdateOpen ? 'primary' : 'secondary'}
+          onClick={() => {
+            setNlUpdateOpen((prev) => !prev);
+            if (nlUpdateOpen) {
+              setNlPreview(null);
+            }
+          }}
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          Smart Update
+        </Button>
         <Button size="sm" variant="secondary" onClick={() => void handleDuplicate()}>
           <Copy className="h-3.5 w-3.5" />
           Duplicate
@@ -289,6 +381,201 @@ export function TaskDetails({task}: {task: Task}) {
           Trash
         </Button>
       </div>
+
+      {/* Natural Language Task Update Preview Panel */}
+      {nlUpdateOpen && (
+        <div className="space-y-3 rounded-lg border border-border-default bg-surface-secondary/35 p-3.5">
+          <div className="space-y-1">
+            <label
+              htmlFor="nl-task-update-input"
+              className="text-xs font-semibold text-content-secondary"
+            >
+              Update with Natural Language
+            </label>
+            <p className="text-[11px] text-content-muted">
+              Changes are previewed below and require confirmation before saving.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Input
+              id="nl-task-update-input"
+              value={nlUpdateText}
+              onChange={(e) => setNlUpdateText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handlePreviewNlUpdate();
+                }
+              }}
+              placeholder="e.g. Move to tomorrow at 6 PM, high priority"
+              className="h-8 text-xs"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={!nlUpdateText.trim() || isPreviewingNl}
+              onClick={() => void handlePreviewNlUpdate()}
+            >
+              {isPreviewingNl ? 'Parsing...' : 'Preview'}
+            </Button>
+          </div>
+
+          {nlPreview && (
+            <div className="space-y-2.5 rounded-md border border-border-default bg-surface-card p-3">
+              {nlPreview.warnings.length > 0 && (
+                <div className="space-y-1 rounded border border-status-warning/35 bg-status-warning-subtle/60 px-2.5 py-2 text-[11px] text-content-main">
+                  {nlPreview.warnings.map((w, idx) => (
+                    <div key={`${w}-${idx}`} className="flex items-start gap-1.5">
+                      <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-status-warning" />
+                      <span>{w}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {nlPreview.projectCandidates.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-[11px] font-medium text-content-secondary">
+                    Choose target project:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {nlPreview.projectCandidates.map((cand) => (
+                      <Button
+                        key={cand.id}
+                        type="button"
+                        size="sm"
+                        variant={nlPreview.proposedProjectId === cand.id ? 'primary' : 'secondary'}
+                        className="h-7 text-xs"
+                        onClick={() => {
+                          const prevName = task.projectId
+                            ? (projects.find((p) => p.id === task.projectId)?.name ?? 'Project')
+                            : 'Inbox';
+                          const nextChanges = nlPreview.changes.filter(
+                            (c) => c.field !== 'projectId',
+                          );
+                          nextChanges.push({
+                            field: 'projectId',
+                            label: 'Project',
+                            previousValue: prevName,
+                            nextValue: cand.name,
+                          });
+                          setNlPreview({
+                            ...nlPreview,
+                            proposedProjectId: cand.id,
+                            proposedSectionId: null,
+                            projectCandidates: [],
+                            changes: nextChanges,
+                          });
+                        }}
+                      >
+                        {cand.name}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {nlPreview.sectionCandidates.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-[11px] font-medium text-content-secondary">
+                    Choose target section:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {nlPreview.sectionCandidates.map((cand) => (
+                      <Button
+                        key={cand.id}
+                        type="button"
+                        size="sm"
+                        variant={nlPreview.proposedSectionId === cand.id ? 'primary' : 'secondary'}
+                        className="h-7 text-xs"
+                        onClick={() => {
+                          const nextChanges = nlPreview.changes.filter(
+                            (c) => c.field !== 'sectionId' && c.field !== 'projectId',
+                          );
+                          if (task.projectId !== cand.projectId) {
+                            nextChanges.push({
+                              field: 'projectId',
+                              label: 'Project',
+                              previousValue: task.projectId
+                                ? (projects.find((p) => p.id === task.projectId)?.name ?? 'Project')
+                                : 'Inbox',
+                              nextValue: cand.projectName,
+                            });
+                          }
+                          nextChanges.push({
+                            field: 'sectionId',
+                            label: 'Section',
+                            previousValue: task.sectionId ?? 'Unsectioned',
+                            nextValue: cand.name,
+                          });
+                          setNlPreview({
+                            ...nlPreview,
+                            proposedProjectId:
+                              task.projectId !== cand.projectId ? cand.projectId : undefined,
+                            proposedSectionId: cand.id,
+                            sectionCandidates: [],
+                            changes: nextChanges,
+                          });
+                        }}
+                      >
+                        {cand.projectName} · {cand.name}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {nlPreview.changes.length > 0 ? (
+                <div className="divide-y divide-border-subtle text-xs">
+                  {nlPreview.changes.map((change) => (
+                    <div
+                      key={change.field}
+                      className="flex items-center justify-between gap-2 py-1.5"
+                    >
+                      <span className="font-medium text-content-secondary">{change.label}</span>
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                        <span className="text-content-muted">{change.previousValue ?? 'None'}</span>
+                        <ArrowRight className="h-3 w-3 text-content-muted" />
+                        <span className="font-semibold text-accent-primary">
+                          {change.nextValue ?? 'None'}
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-content-muted">No changes to apply.</p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1 border-t border-border-subtle">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setNlPreview(null);
+                    setNlUpdateText('');
+                    setNlUpdateOpen(false);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  disabled={nlPreview.changes.length === 0 || isApplyingNl}
+                  onClick={() => void handleConfirmNlUpdate()}
+                >
+                  {isApplyingNl ? 'Applying...' : 'Confirm Changes'}
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Metadata Grid */}
       <div className="divide-y divide-border-subtle rounded-lg border border-border-default bg-surface-card">

@@ -43,6 +43,20 @@ Taskora is a standalone, local-first desktop productivity and task management wo
   - **Calendar & Pages**: Local-date **Daily / Weekly / Monthly Calendar** with drag-and-drop rescheduling inside **Upcoming**, enhanced **Dashboard**, **Today** (Overdue, All-Day, Scheduled, Completed), **Anytime**, **Completed & Trash**, **Favorites**, and **Saved Filters**.
   - **Search & Keyboard Navigation**: Persistent recent search history + Up/Down/Enter navigation in `GlobalSearchModal`, plus `Enter` (open focused task) and `Space` (complete/reopen focused task).
 
+### Phase 5: Natural Language Task Creation
+- **Modular Offline Parser in Rust (`src-tauri/src/services/natural_language/`) & Web Parity (`src/features/tasks/services/webNaturalLanguageParser.ts`)**:
+  - Deterministic, rule-based local parsing with zero AI/LLM or internet dependencies (`date_parser`, `time_parser`, `priority_parser`, `duration_parser`, `project_parser`, `label_parser`, `title_extractor`, `confidence`, reference snapshot caching with automatic invalidation on project/section/label changes).
+- **Supported Natural-Language Expressions**:
+  - **Dates**: `today`, `tomorrow`, `day after tomorrow`, `in N days/weeks/months`, weekdays (`Monday`–`Sunday`, `this <weekday>`, `next <weekday>`, `coming <weekday>`), calendar dates (`December 20`, `20 Dec`, `2026-12-20`, locale-aware `DD/MM/YYYY` or `MM/DD/YYYY`), deadlines (`by December 20`, `before 2026-12-20`), and date ranges (`between Dec 10 and Dec 15`, stored as start due date + description note).
+  - **Week Rule**: `next <weekday>` resolves to the next Monday–Sunday week; `this <weekday>` resolves within the current Monday–Sunday week (moving forward if already passed); bare `<weekday>` resolves to the next upcoming occurrence.
+  - **Times**: 12-hour (`5 PM`, `5:30 PM`), 24-hour (`09:00`, `14:30`), `noon`, `midnight`, relative offsets (`in 2 hours`), and vague phrase warnings (`in the morning`, `tonight` flagged without inventing clock times).
+  - **Priority & Duration**: `urgent` / `critical` / `P1`, `high priority` / `P2` / explicit `mark it as important`, `normal` / `medium priority` / `P3`, `low priority` / `P4` (while preserving ordinary title words like `"Fix important authentication bug"`), plus durations (`for 30 minutes`, `for 2 hours`, `for 1h 30m`).
+  - **Projects, Sections, Labels, Subtasks & Favorites**: Case-insensitive and multi-word matching (`under Work project`, `in Code Review section`, `tag as Study`, `#dev`, `add the urgent label`, `description: ...`, `subtasks: ...`, `mark as favorite`), with multi-match disambiguation candidates and warnings instead of auto-creating missing projects or labels.
+- **Tauri Backend Commands (`src-tauri/src/commands/natural_language.rs`)**:
+  - `parse_natural_language_task`, `preview_natural_language_task`, `resolve_natural_language_references`, `preview_natural_language_update`, and `apply_natural_language_update` (reusing existing `task_service` validation and SQLite transactions).
+- **UI Integration**:
+  - Upgraded **Quick Add (`Ctrl+N`)** with **Natural Language** and **Traditional** modes, live editable preview (`NaturalLanguagePreviewCard`), candidate selectors, warnings, `Enter` to parse, `Ctrl+Enter` to create, and context preservation across **Inbox**, **Today**, **Upcoming**, **Anytime**, **Projects**, **Calendar**, **Full Task Form**, and **Task Details Smart Update** diff confirmation.
+
 ---
 
 ## Development & Test Commands
