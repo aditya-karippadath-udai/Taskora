@@ -1,10 +1,11 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {
   CalendarDays,
   CalendarRange,
   CheckCircle2,
   Circle,
+  Clock,
   FolderKanban,
   Inbox,
   Layers,
@@ -13,6 +14,7 @@ import {
   SlidersHorizontal,
   Star,
   Tag,
+  Trash2,
 } from 'lucide-react';
 import {Dialog, DialogContent, DialogHeader, DialogTitle} from '@/components/ui/dialog';
 import {SearchInput} from '@/components/ui/search-input';
@@ -27,7 +29,8 @@ import {useLabelStore} from '@/features/labels/stores/labelStore';
 import {useSearchStore, type SearchCategory} from '@/stores/searchStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
-import type {SearchTasksResponse, Task} from '@/features/tasks/types/task';
+import {workspaceService} from '@/features/workspace/services/workspaceService';
+import type {RecentSearchItem, SearchTasksResponse, Task} from '@/features/tasks/types/task';
 import {formatDueDateLabel, PRIORITY_META} from '@/features/tasks/utils/taskValidation';
 import {cn} from '@/utils/cn';
 
@@ -42,6 +45,11 @@ const CATEGORY_TABS: {id: SearchCategory; label: string}[] = [
 interface SectionSearchHit {
   section: Section;
   project: Project;
+}
+
+interface SearchPaletteAction {
+  key: string;
+  run: () => void;
 }
 
 function highlightMatch(text: string, query: string) {
@@ -89,7 +97,11 @@ export function GlobalSearchModal() {
   const [taskResults, setTaskResults] = useState<SearchTasksResponse>({todo: [], completed: []});
   const [projectResults, setProjectResults] = useState<Project[]>([]);
   const [allSections, setAllSections] = useState<SectionSearchHit[]>([]);
+  const [recentSearches, setRecentSearches] = useState<RecentSearchItem[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [activeNavIndex, setActiveNavIndex] = useState(0);
+
+  const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -103,6 +115,14 @@ export function GlobalSearchModal() {
       return;
     }
     let cancelled = false;
+    setActiveNavIndex(0);
+
+    void workspaceService.getRecentSearches().then((history) => {
+      if (!cancelled) {
+        setRecentSearches(history.slice(0, 8));
+      }
+    });
+
     const allKnown = [...projects, ...archivedProjects];
     void Promise.all(
       allKnown.map(async (project) => {
@@ -135,6 +155,7 @@ export function GlobalSearchModal() {
         if (!cancelled) {
           setTaskResults(tasksRes);
           setProjectResults(projectsRes);
+          setActiveNavIndex(0);
         }
       })
       .finally(() => {
@@ -148,11 +169,50 @@ export function GlobalSearchModal() {
     };
   }, [debouncedQuery, isOpen, projects, searchTasks, searchProjects]);
 
-  const handleOpenTask = (task: Task) => {
-    openTaskPanel(task);
-    void loadSubtasks(task.id);
-    void loadTaskActivity(task.id);
-    closeSearch();
+  const persistCurrentSearch = useCallback((term: string) => {
+    const clean = term.trim();
+    if (!clean) {
+      return;
+    }
+    void workspaceService.saveRecentSearch(clean).then((updated) => {
+      setRecentSearches(updated.slice(0, 8));
+    });
+  }, []);
+
+  const handleOpenTask = useCallback(
+    (task: Task) => {
+      persistCurrentSearch(debouncedQuery || query);
+      openTaskPanel(task);
+      void loadSubtasks(task.id);
+      void loadTaskActivity(task.id);
+      closeSearch();
+    },
+    [
+      persistCurrentSearch,
+      debouncedQuery,
+      query,
+      openTaskPanel,
+      loadSubtasks,
+      loadTaskActivity,
+      closeSearch,
+    ],
+  );
+
+  const handleNavigateTo = useCallback(
+    (path: string, saveQuery = true) => {
+      if (saveQuery) {
+        persistCurrentSearch(debouncedQuery || query);
+      }
+      navigate(path);
+      closeSearch();
+    },
+    [persistCurrentSearch, debouncedQuery, query, navigate, closeSearch],
+  );
+
+  const handleClearRecentSearches = () => {
+    void workspaceService.clearSearchHistory().then(() => {
+      setRecentSearches([]);
+    });
   };
 
   const quickNavLinks = useMemo(
@@ -224,6 +284,9 @@ export function GlobalSearchModal() {
   }, [debouncedQuery]);
 
   const hasTaskMatches = taskResults.todo.length > 0 || taskResults.completed.length > 0;
+  const showRecentSearches =
+    !debouncedQuery && activeCategory === 'all' && recentSearches.length > 0;
+  const showQuickNav = !debouncedQuery && activeCategory === 'all';
   const showTasksSection = activeCategory === 'all' || activeCategory === 'tasks';
   const showProjectsSection =
     activeCategory === 'projects' || (activeCategory === 'all' && debouncedQuery.length > 0);
@@ -231,6 +294,143 @@ export function GlobalSearchModal() {
     activeCategory === 'labels' || (activeCategory === 'all' && debouncedQuery.length > 0);
   const showSettingsSection =
     activeCategory === 'settings' || (activeCategory === 'all' && debouncedQuery.length > 0);
+
+  const navActions = useMemo<SearchPaletteAction[]>(() => {
+    const actions: SearchPaletteAction[] = [];
+
+    if (showRecentSearches) {
+      for (const item of recentSearches) {
+        actions.push({
+          key: `recent:${item.id}`,
+          run: () => setQuery(item.query),
+        });
+      }
+    }
+
+    if (showQuickNav) {
+      for (const item of quickNavLinks.slice(0, 9)) {
+        actions.push({
+          key: `quick:${item.path}`,
+          run: () => handleNavigateTo(item.path, false),
+        });
+      }
+    }
+
+    if (showProjectsSection) {
+      for (const project of projectResults) {
+        actions.push({
+          key: `project:${project.id}`,
+          run: () => handleNavigateTo(`/projects/${project.id}`),
+        });
+      }
+      for (const {section, project} of sectionMatches) {
+        actions.push({
+          key: `section:${section.id}`,
+          run: () => handleNavigateTo(`/projects/${project.id}`),
+        });
+      }
+    }
+
+    if (showLabelsSection) {
+      for (const label of labelMatches) {
+        actions.push({
+          key: `label:${label.id}`,
+          run: () => handleNavigateTo(`/labels/${encodeURIComponent(label.id)}`),
+        });
+      }
+    }
+
+    if (showTasksSection && debouncedQuery) {
+      for (const task of taskResults.todo) {
+        actions.push({
+          key: `task-todo:${task.id}`,
+          run: () => handleOpenTask(task),
+        });
+      }
+      for (const task of taskResults.completed) {
+        actions.push({
+          key: `task-done:${task.id}`,
+          run: () => handleOpenTask(task),
+        });
+      }
+    }
+
+    if (showSettingsSection) {
+      for (const entry of settingsMatches) {
+        actions.push({
+          key: `settings:${entry.id}`,
+          run: () => handleNavigateTo(entry.path),
+        });
+      }
+    }
+
+    return actions;
+  }, [
+    showRecentSearches,
+    recentSearches,
+    setQuery,
+    showQuickNav,
+    quickNavLinks,
+    handleNavigateTo,
+    showProjectsSection,
+    projectResults,
+    sectionMatches,
+    showLabelsSection,
+    labelMatches,
+    showTasksSection,
+    debouncedQuery,
+    taskResults.todo,
+    taskResults.completed,
+    handleOpenTask,
+    showSettingsSection,
+    settingsMatches,
+  ]);
+
+  const activeKey = navActions[activeNavIndex]?.key ?? null;
+
+  useEffect(() => {
+    if (activeNavIndex >= navActions.length && navActions.length > 0) {
+      setActiveNavIndex(0);
+    }
+  }, [activeNavIndex, navActions.length]);
+
+  useEffect(() => {
+    if (!activeKey) {
+      return;
+    }
+    const element = itemRefs.current[activeKey];
+    element?.scrollIntoView({block: 'nearest'});
+  }, [activeKey]);
+
+  const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      if (navActions.length === 0) {
+        return;
+      }
+      event.preventDefault();
+      setActiveNavIndex((prev) => (prev + 1) % navActions.length);
+      return;
+    }
+
+    if (event.key === 'ArrowUp') {
+      if (navActions.length === 0) {
+        return;
+      }
+      event.preventDefault();
+      setActiveNavIndex((prev) => (prev - 1 + navActions.length) % navActions.length);
+      return;
+    }
+
+    if (event.key === 'Enter') {
+      const selected = navActions[activeNavIndex];
+      if (selected) {
+        event.preventDefault();
+        selected.run();
+      } else if (query.trim()) {
+        persistCurrentSearch(query.trim());
+      }
+    }
+  };
 
   return (
     <Dialog
@@ -250,8 +450,15 @@ export function GlobalSearchModal() {
           <SearchInput
             autoFocus
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onClear={() => setQuery('')}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActiveNavIndex(0);
+            }}
+            onKeyDown={handleInputKeyDown}
+            onClear={() => {
+              setQuery('');
+              setActiveNavIndex(0);
+            }}
             placeholder="Search tasks, projects, sections, labels, or jump to a view..."
             rightSlot={<Kbd>Esc</Kbd>}
           />
@@ -259,7 +466,10 @@ export function GlobalSearchModal() {
           <div className="mt-3 flex items-center justify-between gap-3 overflow-x-auto">
             <Tabs
               value={activeCategory}
-              onValueChange={(value) => setActiveCategory(value as SearchCategory)}
+              onValueChange={(value) => {
+                setActiveCategory(value as SearchCategory);
+                setActiveNavIndex(0);
+              }}
             >
               <TabsList>
                 {CATEGORY_TABS.map((tab) => (
@@ -275,21 +485,72 @@ export function GlobalSearchModal() {
         </div>
 
         <div className="max-h-96 overflow-y-auto p-3 space-y-4">
-          {!debouncedQuery && activeCategory === 'all' && (
+          {showRecentSearches && (
+            <div>
+              <div className="flex items-center justify-between px-2 pb-1.5">
+                <p className="text-xs font-medium text-content-muted">Recent Searches</p>
+                <button
+                  type="button"
+                  onClick={handleClearRecentSearches}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-content-muted hover:bg-surface-hover hover:text-content-main transition-colors cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Clear history
+                </button>
+              </div>
+              <div className="space-y-1">
+                {recentSearches.map((item) => {
+                  const navKey = `recent:${item.id}`;
+                  const isHighlighted = activeKey === navKey;
+                  return (
+                    <button
+                      key={item.id}
+                      ref={(node) => {
+                        itemRefs.current[navKey] = node;
+                      }}
+                      type="button"
+                      onClick={() => setQuery(item.query)}
+                      className={cn(
+                        'flex w-full items-center justify-between gap-3 rounded-md px-3 py-1.5 text-left text-sm transition-colors cursor-pointer',
+                        isHighlighted
+                          ? 'bg-surface-hover ring-1 ring-accent-primary/40 text-content-main'
+                          : 'text-content-main hover:bg-surface-hover',
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Clock className="h-3.5 w-3.5 text-content-muted shrink-0" />
+                        <span className="truncate">{item.query}</span>
+                      </span>
+                      <span className="text-xs text-content-muted shrink-0">Apply</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {showQuickNav && (
             <div>
               <p className="px-2 pb-1.5 text-xs font-medium text-content-muted">Quick Navigation</p>
               <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">
                 {quickNavLinks.slice(0, 9).map((item) => {
                   const Icon = item.icon;
+                  const navKey = `quick:${item.path}`;
+                  const isHighlighted = activeKey === navKey;
                   return (
                     <button
                       key={item.path}
-                      type="button"
-                      onClick={() => {
-                        navigate(item.path);
-                        closeSearch();
+                      ref={(node) => {
+                        itemRefs.current[navKey] = node;
                       }}
-                      className="flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-content-main hover:bg-surface-hover transition-colors cursor-pointer"
+                      type="button"
+                      onClick={() => handleNavigateTo(item.path, false)}
+                      className={cn(
+                        'flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-content-main transition-colors cursor-pointer',
+                        isHighlighted
+                          ? 'bg-surface-hover ring-1 ring-accent-primary/40'
+                          : 'hover:bg-surface-hover',
+                      )}
                     >
                       <Icon className="h-4 w-4 text-content-secondary shrink-0" />
                       <span className="truncate">{item.label}</span>
@@ -317,63 +578,81 @@ export function GlobalSearchModal() {
                   </div>
                 ) : (
                   <div className="space-y-1">
-                    {projectResults.map((project) => (
-                      <button
-                        key={project.id}
-                        type="button"
-                        onClick={() => {
-                          navigate(`/projects/${project.id}`);
-                          closeSearch();
-                        }}
-                        className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <ProjectIcon icon={project.icon} color={project.color} />
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium text-content-main">
-                              {highlightMatch(project.name, debouncedQuery)}
-                            </p>
-                            {project.description && (
-                              <p className="truncate text-xs text-content-secondary">
-                                {highlightMatch(project.description, debouncedQuery)}
+                    {projectResults.map((project) => {
+                      const navKey = `project:${project.id}`;
+                      const isHighlighted = activeKey === navKey;
+                      return (
+                        <button
+                          key={project.id}
+                          ref={(node) => {
+                            itemRefs.current[navKey] = node;
+                          }}
+                          type="button"
+                          onClick={() => handleNavigateTo(`/projects/${project.id}`)}
+                          className={cn(
+                            'flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left transition-colors cursor-pointer',
+                            isHighlighted
+                              ? 'bg-surface-hover ring-1 ring-accent-primary/40'
+                              : 'hover:bg-surface-hover',
+                          )}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <ProjectIcon icon={project.icon} color={project.color} />
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium text-content-main">
+                                {highlightMatch(project.name, debouncedQuery)}
                               </p>
-                            )}
+                              {project.description && (
+                                <p className="truncate text-xs text-content-secondary">
+                                  {highlightMatch(project.description, debouncedQuery)}
+                                </p>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                        <span className="font-mono text-xs text-content-muted tabular-nums shrink-0">
-                          {project.isArchived
-                            ? 'Archived'
-                            : `${project.completedTaskCount}/${project.taskCount} tasks`}
-                        </span>
-                      </button>
-                    ))}
+                          <span className="font-mono text-xs text-content-muted tabular-nums shrink-0">
+                            {project.isArchived
+                              ? 'Archived'
+                              : `${project.completedTaskCount}/${project.taskCount} tasks`}
+                          </span>
+                        </button>
+                      );
+                    })}
 
-                    {sectionMatches.map(({section, project}) => (
-                      <button
-                        key={section.id}
-                        type="button"
-                        onClick={() => {
-                          navigate(`/projects/${project.id}`);
-                          closeSearch();
-                        }}
-                        className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <Layers className="h-4 w-4 shrink-0 text-content-secondary" />
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium text-content-main">
-                              {highlightMatch(section.name, debouncedQuery)}
-                            </p>
-                            <p className="truncate text-xs text-content-secondary">
-                              Section in {project.name}
-                            </p>
+                    {sectionMatches.map(({section, project}) => {
+                      const navKey = `section:${section.id}`;
+                      const isHighlighted = activeKey === navKey;
+                      return (
+                        <button
+                          key={section.id}
+                          ref={(node) => {
+                            itemRefs.current[navKey] = node;
+                          }}
+                          type="button"
+                          onClick={() => handleNavigateTo(`/projects/${project.id}`)}
+                          className={cn(
+                            'flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left transition-colors cursor-pointer',
+                            isHighlighted
+                              ? 'bg-surface-hover ring-1 ring-accent-primary/40'
+                              : 'hover:bg-surface-hover',
+                          )}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <Layers className="h-4 w-4 shrink-0 text-content-secondary" />
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium text-content-main">
+                                {highlightMatch(section.name, debouncedQuery)}
+                              </p>
+                              <p className="truncate text-xs text-content-secondary">
+                                Section in {project.name}
+                              </p>
+                            </div>
                           </div>
-                        </div>
-                        <span className="font-mono text-xs text-content-muted tabular-nums shrink-0">
-                          {section.taskCount} open
-                        </span>
-                      </button>
-                    ))}
+                          <span className="font-mono text-xs text-content-muted tabular-nums shrink-0">
+                            {section.taskCount} open
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -393,37 +672,46 @@ export function GlobalSearchModal() {
                 </div>
               ) : (
                 <div className="space-y-1">
-                  {labelMatches.map((label) => (
-                    <button
-                      key={label.id}
-                      type="button"
-                      onClick={() => {
-                        navigate(`/labels?selected=${encodeURIComponent(label.id)}`);
-                        closeSearch();
-                      }}
-                      className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer"
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span
-                          className="h-2.5 w-2.5 rounded-full shrink-0"
-                          style={{backgroundColor: label.color}}
-                        />
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-content-main">
-                            {highlightMatch(label.name, debouncedQuery)}
-                          </p>
-                          {label.description && (
-                            <p className="truncate text-xs text-content-secondary">
-                              {highlightMatch(label.description, debouncedQuery)}
+                  {labelMatches.map((label) => {
+                    const navKey = `label:${label.id}`;
+                    const isHighlighted = activeKey === navKey;
+                    return (
+                      <button
+                        key={label.id}
+                        ref={(node) => {
+                          itemRefs.current[navKey] = node;
+                        }}
+                        type="button"
+                        onClick={() => handleNavigateTo(`/labels/${encodeURIComponent(label.id)}`)}
+                        className={cn(
+                          'flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left transition-colors cursor-pointer',
+                          isHighlighted
+                            ? 'bg-surface-hover ring-1 ring-accent-primary/40'
+                            : 'hover:bg-surface-hover',
+                        )}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            className="h-2.5 w-2.5 rounded-full shrink-0"
+                            style={{backgroundColor: label.color}}
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-content-main">
+                              {highlightMatch(label.name, debouncedQuery)}
                             </p>
-                          )}
+                            {label.description && (
+                              <p className="truncate text-xs text-content-secondary">
+                                {highlightMatch(label.description, debouncedQuery)}
+                              </p>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                      <span className="font-mono text-xs text-content-muted tabular-nums shrink-0">
-                        {label.taskCount} active
-                      </span>
-                    </button>
-                  ))}
+                        <span className="font-mono text-xs text-content-muted tabular-nums shrink-0">
+                          {label.taskCount} active
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -457,12 +745,22 @@ export function GlobalSearchModal() {
                         {taskResults.todo.map((task) => {
                           const dueLabel = formatDueDateLabel(task.dueDate, task.dueTime);
                           const prio = PRIORITY_META[task.priority];
+                          const navKey = `task-todo:${task.id}`;
+                          const isHighlighted = activeKey === navKey;
                           return (
                             <button
                               key={task.id}
+                              ref={(node) => {
+                                itemRefs.current[navKey] = node;
+                              }}
                               type="button"
                               onClick={() => handleOpenTask(task)}
-                              className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer"
+                              className={cn(
+                                'flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left transition-colors cursor-pointer',
+                                isHighlighted
+                                  ? 'bg-surface-hover ring-1 ring-accent-primary/40'
+                                  : 'hover:bg-surface-hover',
+                              )}
                             >
                               <div className="flex min-w-0 items-start gap-2.5">
                                 <Circle className="mt-0.5 h-4 w-4 shrink-0 text-content-muted" />
@@ -500,29 +798,41 @@ export function GlobalSearchModal() {
                         Completed Tasks ({taskResults.completed.length})
                       </p>
                       <div className="space-y-1">
-                        {taskResults.completed.map((task) => (
-                          <button
-                            key={task.id}
-                            type="button"
-                            onClick={() => handleOpenTask(task)}
-                            className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer"
-                          >
-                            <div className="flex min-w-0 items-start gap-2.5">
-                              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-accent-secondary" />
-                              <div className="min-w-0">
-                                <p className="truncate text-sm text-content-muted line-through">
-                                  {highlightMatch(task.title, debouncedQuery)}
-                                </p>
-                                {task.description && (
-                                  <p className="truncate text-xs text-content-muted">
-                                    {highlightMatch(task.description, debouncedQuery)}
+                        {taskResults.completed.map((task) => {
+                          const navKey = `task-done:${task.id}`;
+                          const isHighlighted = activeKey === navKey;
+                          return (
+                            <button
+                              key={task.id}
+                              ref={(node) => {
+                                itemRefs.current[navKey] = node;
+                              }}
+                              type="button"
+                              onClick={() => handleOpenTask(task)}
+                              className={cn(
+                                'flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left transition-colors cursor-pointer',
+                                isHighlighted
+                                  ? 'bg-surface-hover ring-1 ring-accent-primary/40'
+                                  : 'hover:bg-surface-hover',
+                              )}
+                            >
+                              <div className="flex min-w-0 items-start gap-2.5">
+                                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-accent-secondary" />
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm text-content-muted line-through">
+                                    {highlightMatch(task.title, debouncedQuery)}
                                   </p>
-                                )}
+                                  {task.description && (
+                                    <p className="truncate text-xs text-content-muted">
+                                      {highlightMatch(task.description, debouncedQuery)}
+                                    </p>
+                                  )}
+                                </div>
                               </div>
-                            </div>
-                            <span className="shrink-0 text-xs text-content-muted">Completed</span>
-                          </button>
-                        ))}
+                              <span className="shrink-0 text-xs text-content-muted">Completed</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -536,35 +846,53 @@ export function GlobalSearchModal() {
             <div>
               <p className="px-2 pb-1.5 text-xs font-medium text-content-muted">Settings</p>
               <div className="space-y-1">
-                {settingsMatches.map((entry) => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    onClick={() => {
-                      navigate(entry.path);
-                      closeSearch();
-                    }}
-                    className="flex w-full items-center justify-between gap-4 rounded-md px-3 py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer"
-                  >
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <Settings className="mt-0.5 h-4 w-4 shrink-0 text-content-secondary" />
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-content-main">
-                          {highlightMatch(entry.title, debouncedQuery)}
-                        </p>
-                        <p className="truncate text-xs text-content-secondary">{entry.subtitle}</p>
+                {settingsMatches.map((entry) => {
+                  const navKey = `settings:${entry.id}`;
+                  const isHighlighted = activeKey === navKey;
+                  return (
+                    <button
+                      key={entry.id}
+                      ref={(node) => {
+                        itemRefs.current[navKey] = node;
+                      }}
+                      type="button"
+                      onClick={() => handleNavigateTo(entry.path)}
+                      className={cn(
+                        'flex w-full items-center justify-between gap-4 rounded-md px-3 py-2 text-left transition-colors cursor-pointer',
+                        isHighlighted
+                          ? 'bg-surface-hover ring-1 ring-accent-primary/40'
+                          : 'hover:bg-surface-hover',
+                      )}
+                    >
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <Settings className="mt-0.5 h-4 w-4 shrink-0 text-content-secondary" />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-content-main">
+                            {highlightMatch(entry.title, debouncedQuery)}
+                          </p>
+                          <p className="truncate text-xs text-content-secondary">
+                            {entry.subtitle}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-border-subtle bg-surface-secondary/60 px-4 py-2.5 text-xs text-content-muted">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-surface-secondary/60 px-4 py-2.5 text-xs text-content-muted">
           <span>Local Workspace Search</span>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1">
+              <Kbd>↑</Kbd>
+              <Kbd>↓</Kbd> Navigate
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <Kbd>Enter</Kbd> Open
+            </span>
             <span className="inline-flex items-center gap-1">
               <Kbd>Ctrl</Kbd>+<Kbd>K</Kbd> Toggle
             </span>

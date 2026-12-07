@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {Inbox, Plus} from 'lucide-react';
 import {toast} from 'sonner';
 import {PageHeader} from '@/components/common/page-header';
@@ -8,15 +8,27 @@ import {Input} from '@/components/ui/input';
 import {SearchInput} from '@/components/ui/search-input';
 import {LoadingIndicator} from '@/components/ui/loading-indicator';
 import {TaskList} from '@/features/tasks/components/TaskList';
-import {TaskOrganizationBar} from '@/features/tasks/components/TaskOrganizationBar';
+import {TaskBoardView} from '@/features/tasks/components/TaskBoardView';
+import {TaskTableView} from '@/features/tasks/components/TaskTableView';
+import {TaskViewToolbar} from '@/features/tasks/components/TaskViewToolbar';
+import {BulkActionToolbar} from '@/features/tasks/components/BulkActionToolbar';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useUIStore} from '@/stores/uiStore';
+import {useViewPreferencesStore} from '@/stores/viewPreferencesStore';
+import {createDefaultViewPreferences} from '@/features/workspace/services/webWorkspaceStorage';
+import {filterTasksByPriority} from '@/features/tasks/utils/taskValidation';
+import type {BoardGroupMode, PriorityFilter} from '@/features/tasks/types/task';
+
+const SCOPE_KEY = 'inbox';
 
 export function InboxPage() {
   const [inlineTitle, setInlineTitle] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+  const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('all');
+  const [boardGroupMode, setBoardGroupMode] = useState<BoardGroupMode>('status');
 
+  const allTasks = useTaskStore((state) => state.allTasks);
   const inboxTasks = useTaskStore((state) => state.inboxTasks);
   const isLoading = useTaskStore((state) => state.isLoading);
   const hasLoaded = useTaskStore((state) => state.hasLoaded);
@@ -24,28 +36,36 @@ export function InboxPage() {
   const createTask = useTaskStore((state) => state.createTask);
   const refreshAllViews = useTaskStore((state) => state.refreshAllViews);
 
-  const sortBy = useTaskStore((state) => state.sortBy);
-  const sortDirection = useTaskStore((state) => state.sortDirection);
-  const groupBy = useTaskStore((state) => state.groupBy);
-  const priorityFilter = useTaskStore((state) => state.priorityFilter);
-  const setSortBy = useTaskStore((state) => state.setSortBy);
-  const setSortDirection = useTaskStore((state) => state.setSortDirection);
-  const setGroupBy = useTaskStore((state) => state.setGroupBy);
-  const setPriorityFilter = useTaskStore((state) => state.setPriorityFilter);
-
   const openTaskEditor = useUIStore((state) => state.openTaskEditor);
 
-  const filteredTasks = useMemo(() => {
-    const trimmed = searchQuery.trim().toLowerCase();
-    if (!trimmed) {
+  const prefs = useViewPreferencesStore(
+    (state) => state.prefsByScope[SCOPE_KEY] ?? createDefaultViewPreferences(SCOPE_KEY),
+  );
+  const loadPreferences = useViewPreferencesStore((state) => state.loadPreferences);
+
+  useEffect(() => {
+    void loadPreferences(SCOPE_KEY);
+  }, [loadPreferences]);
+
+  const baseTasks = useMemo(() => {
+    if (!prefs.showCompleted) {
       return inboxTasks;
     }
-    return inboxTasks.filter(
+    return allTasks.filter((t) => !t.projectId && !t.deletedAt && !t.isArchived);
+  }, [prefs.showCompleted, inboxTasks, allTasks]);
+
+  const filteredTasks = useMemo(() => {
+    const byPriority = filterTasksByPriority(baseTasks, priorityFilter);
+    const trimmed = searchQuery.trim().toLowerCase();
+    if (!trimmed) {
+      return byPriority;
+    }
+    return byPriority.filter(
       (task) =>
         task.title.toLowerCase().includes(trimmed) ||
         (task.description ?? '').toLowerCase().includes(trimmed),
     );
-  }, [inboxTasks, searchQuery]);
+  }, [baseTasks, priorityFilter, searchQuery]);
 
   const handleInlineCreate = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -104,16 +124,16 @@ export function InboxPage() {
         </div>
       </div>
 
-      <TaskOrganizationBar
-        sortBy={sortBy}
-        sortDirection={sortDirection}
-        groupBy={groupBy}
+      <TaskViewToolbar
+        scopeKey={SCOPE_KEY}
+        taskIds={filteredTasks.map((t) => t.id)}
         priorityFilter={priorityFilter}
-        onSortByChange={setSortBy}
-        onSortDirectionToggle={() => setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc')}
-        onGroupByChange={setGroupBy}
         onPriorityFilterChange={setPriorityFilter}
+        boardGroupMode={boardGroupMode}
+        onBoardGroupModeChange={setBoardGroupMode}
       />
+
+      <BulkActionToolbar scopeKey={SCOPE_KEY} allTaskIdsInScope={filteredTasks.map((t) => t.id)} />
 
       {error && (
         <div className="flex items-center justify-between rounded-lg border border-status-danger/30 bg-status-danger-subtle px-4 py-3 text-sm text-status-danger">
@@ -128,7 +148,7 @@ export function InboxPage() {
         <div className="py-10 flex justify-center">
           <LoadingIndicator label="Loading Inbox tasks..." />
         </div>
-      ) : filteredTasks.length === 0 ? (
+      ) : filteredTasks.length === 0 && prefs.viewMode === 'list' ? (
         <EmptyState
           icon={Inbox}
           title={searchQuery.trim() ? 'No matching Inbox tasks' : 'Inbox is clear'}
@@ -146,14 +166,40 @@ export function InboxPage() {
             }
           }}
         />
+      ) : prefs.viewMode === 'board' ? (
+        <TaskBoardView
+          tasks={filteredTasks}
+          scopeKey={SCOPE_KEY}
+          boardGroupMode={boardGroupMode}
+          density={prefs.density}
+          showDescriptions={prefs.showDescriptions}
+          showLabels={prefs.showLabels}
+          showDueTimes={prefs.showDueTimes}
+        />
+      ) : prefs.viewMode === 'table' ? (
+        <TaskTableView
+          tasks={filteredTasks}
+          scopeKey={SCOPE_KEY}
+          density={prefs.density}
+          showDueTimes={prefs.showDueTimes}
+          onInlineCreate={async (title) => {
+            await createTask({title});
+            toast.success(`Added "${title}" to Inbox`);
+          }}
+        />
       ) : (
         <TaskList
           tasks={filteredTasks}
-          sortBy={sortBy}
-          sortDirection={sortDirection}
-          groupBy={groupBy}
+          scopeKey={SCOPE_KEY}
+          sortBy={prefs.sortBy}
+          sortDirection={prefs.sortDirection}
+          groupBy={prefs.groupBy}
           priorityFilter={priorityFilter}
           enableReorder={!searchQuery.trim()}
+          density={prefs.density}
+          showDescriptions={prefs.showDescriptions}
+          showLabels={prefs.showLabels}
+          showDueTimes={prefs.showDueTimes}
           highlightQuery={searchQuery}
         />
       )}

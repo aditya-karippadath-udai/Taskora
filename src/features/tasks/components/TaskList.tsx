@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   DndContext,
   PointerSensor,
@@ -14,150 +14,177 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
+import {ChevronDown, ChevronRight, Plus} from 'lucide-react';
 import {toast} from 'sonner';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
 import {TaskItem} from '@/features/tasks/components/TaskItem';
 import {MoveToProjectDialog} from '@/features/tasks/components/MoveToProjectDialog';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
-import type {TaskMenuHandlers} from '@/features/tasks/components/TaskMenu';
+import {useTaskActions} from '@/features/tasks/hooks/useTaskActions';
 import type {
   PriorityFilter,
   SortDirection,
   Task,
   TaskGroupBy,
-  TaskPriority,
   TaskSortField,
+  ViewDensity,
 } from '@/features/tasks/types/task';
 import {filterTasksByPriority, groupTasks, sortTasks} from '@/features/tasks/utils/taskValidation';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
+import {useProjectStore} from '@/features/projects/stores/projectStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
-import {useUIStore} from '@/stores/uiStore';
+import {useSelectionStore} from '@/stores/selectionStore';
+import {useViewPreferencesStore} from '@/stores/viewPreferencesStore';
+
+const WINDOW_THRESHOLD = 120;
+const WINDOW_STEP = 100;
 
 export interface TaskListProps {
   tasks: Task[];
+  scopeKey?: string;
   sortBy?: TaskSortField;
   sortDirection?: SortDirection;
   groupBy?: TaskGroupBy;
   priorityFilter?: PriorityFilter;
   enableReorder?: boolean;
+  enableSelection?: boolean;
+  enableWindowing?: boolean;
   showProjectContext?: boolean;
+  density?: ViewDensity;
+  showDescriptions?: boolean;
+  showLabels?: boolean;
+  showDueTimes?: boolean;
   highlightQuery?: string;
+  sectionNamesById?: Record<string, string>;
+  onInlineCreate?: (title: string) => Promise<void>;
+  inlineCreatePlaceholder?: string;
 }
 
 export function TaskList({
   tasks,
+  scopeKey,
   sortBy = 'manual',
   sortDirection = 'asc',
   groupBy = 'none',
   priorityFilter = 'all',
   enableReorder = true,
+  enableSelection = true,
+  enableWindowing = true,
   showProjectContext = true,
+  density = 'comfortable',
+  showDescriptions = true,
+  showLabels = true,
+  showDueTimes = true,
   highlightQuery,
+  sectionNamesById,
+  onInlineCreate,
+  inlineCreatePlaceholder = 'Add a task...',
 }: TaskListProps) {
-  const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
-  const [moveTarget, setMoveTarget] = useState<Task | null>(null);
+  const [visibleLimit, setVisibleLimit] = useState(WINDOW_STEP);
+  const [inlineTitle, setInlineTitle] = useState('');
+  const [isCreatingInline, setIsCreatingInline] = useState(false);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const selectedTaskId = useDetailsPanelStore((state) => state.selectedTaskId);
   const isDetailsOpen = useDetailsPanelStore((state) => state.isOpen);
-  const openTaskPanel = useDetailsPanelStore((state) => state.openTaskPanel);
-  const openTaskEditor = useUIStore((state) => state.openTaskEditor);
 
-  const completeTask = useTaskStore((state) => state.completeTask);
-  const reopenTask = useTaskStore((state) => state.reopenTask);
-  const updateTask = useTaskStore((state) => state.updateTask);
-  const deleteTask = useTaskStore((state) => state.deleteTask);
-  const duplicateTask = useTaskStore((state) => state.duplicateTask);
+  const selectedBulkIds = useSelectionStore((state) => state.selectedTaskIds);
+  const selectionScope = useSelectionStore((state) => state.selectionScope);
+  const focusedTaskId = useSelectionStore((state) => state.focusedTaskId);
+  const toggleTaskSelection = useSelectionStore((state) => state.toggleTaskSelection);
+
+  const collapsedGroupsByScope = useViewPreferencesStore((state) => state.collapsedGroupsByScope);
+  const toggleGroupCollapsed = useViewPreferencesStore((state) => state.toggleGroupCollapsed);
+
+  const projects = useProjectStore((state) => state.projects);
   const reorderTasks = useTaskStore((state) => state.reorderTasks);
-  const loadSubtasks = useTaskStore((state) => state.loadSubtasks);
-  const loadTaskActivity = useTaskStore((state) => state.loadTaskActivity);
+
+  const {
+    deleteTarget,
+    setDeleteTarget,
+    moveTarget,
+    setMoveTarget,
+    handleSelectTask,
+    handleToggleComplete,
+    handlePriorityChange,
+    handleToggleFavorite,
+    confirmSoftDelete,
+    menuHandlers,
+  } = useTaskActions();
 
   const sensors = useSensors(
     useSensor(PointerSensor, {activationConstraint: {distance: 6}}),
     useSensor(KeyboardSensor, {coordinateGetter: sortableKeyboardCoordinates}),
   );
 
-  const organizedGroups = useMemo(() => {
+  const {projectNamesById, projectColorsById} = useMemo(() => {
+    const names: Record<string, string> = {};
+    const colors: Record<string, string> = {};
+    for (const p of projects) {
+      names[p.id] = p.name;
+      colors[p.id] = p.color;
+    }
+    return {projectNamesById: names, projectColorsById: colors};
+  }, [projects]);
+
+  const filteredAndSorted = useMemo(() => {
     const filtered = filterTasksByPriority(tasks, priorityFilter);
-    const sorted = sortTasks(filtered, sortBy, sortDirection);
-    return groupTasks(sorted, groupBy);
-  }, [tasks, priorityFilter, sortBy, sortDirection, groupBy]);
+    return sortTasks(filtered, sortBy, sortDirection, {projectNamesById});
+  }, [tasks, priorityFilter, sortBy, sortDirection, projectNamesById]);
+
+  useEffect(() => {
+    setVisibleLimit(WINDOW_STEP);
+  }, [tasks.length, sortBy, sortDirection, groupBy, priorityFilter]);
+
+  const isWindowed = enableWindowing && filteredAndSorted.length > WINDOW_THRESHOLD;
+  const windowedTasks = useMemo(
+    () => (isWindowed ? filteredAndSorted.slice(0, visibleLimit) : filteredAndSorted),
+    [filteredAndSorted, isWindowed, visibleLimit],
+  );
+  const remainingCount = filteredAndSorted.length - windowedTasks.length;
+
+  useEffect(() => {
+    if (!isWindowed || remainingCount <= 0 || !sentinelRef.current) {
+      return;
+    }
+    if (typeof IntersectionObserver === 'undefined') {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleLimit((prev) => prev + WINDOW_STEP);
+        }
+      },
+      {rootMargin: '200px'},
+    );
+    observer.observe(sentinelRef.current);
+    return () => observer.disconnect();
+  }, [isWindowed, remainingCount]);
+
+  const organizedGroups = useMemo(() => {
+    return groupTasks(windowedTasks, groupBy, {
+      projectNamesById,
+      projectColorsById,
+      sectionNamesById,
+    });
+  }, [windowedTasks, groupBy, projectNamesById, projectColorsById, sectionNamesById]);
 
   const canDrag =
     enableReorder &&
     sortBy === 'manual' &&
     sortDirection === 'asc' &&
     groupBy === 'none' &&
-    priorityFilter === 'all';
+    priorityFilter === 'all' &&
+    !isWindowed;
 
-  const handleSelectTask = (task: Task) => {
-    openTaskPanel(task);
-    void loadSubtasks(task.id);
-    void loadTaskActivity(task.id);
-  };
-
-  const handleToggleComplete = async (task: Task) => {
-    try {
-      if (task.status === 'completed') {
-        await reopenTask(task.id);
-        toast.success(`Reopened "${task.title}"`);
-      } else {
-        await completeTask(task.id);
-        toast.success(`Completed "${task.title}"`);
-      }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to update task status.');
-    }
-  };
-
-  const handlePriorityChange = async (task: Task, priority: TaskPriority) => {
-    try {
-      await updateTask({id: task.id, priority});
-      toast.success(`Priority set to P${priority}`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to update priority.');
-    }
-  };
-
-  const handleToggleFavorite = async (task: Task) => {
-    try {
-      await updateTask({id: task.id, isFavorite: !task.isFavorite});
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to update favorite status.');
-    }
-  };
-
-  const handleDuplicate = async (task: Task) => {
-    try {
-      const copy = await duplicateTask(task.id);
-      toast.success(`Duplicated "${task.title}"`);
-      openTaskPanel(copy);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to duplicate task.');
-    }
-  };
-
-  const confirmSoftDelete = async () => {
-    if (!deleteTarget) {
-      return;
-    }
-    const target = deleteTarget;
-    setDeleteTarget(null);
-    try {
-      await deleteTask(target.id);
-      toast.success(`Moved "${target.title}" to Trash`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to move task to Trash.');
-    }
-  };
-
-  const menuHandlers: TaskMenuHandlers = {
-    onOpenDetails: handleSelectTask,
-    onEdit: (task) => openTaskEditor(task),
-    onMoveTo: (task) => setMoveTarget(task),
-    onToggleComplete: (task) => void handleToggleComplete(task),
-    onToggleFavorite: (task) => void handleToggleFavorite(task),
-    onDuplicate: (task) => void handleDuplicate(task),
-    onDelete: (task) => setDeleteTarget(task),
-  };
+  const activeScope = scopeKey ?? 'default';
+  const hasAnyBulkSelected =
+    enableSelection &&
+    Boolean(scopeKey) &&
+    selectionScope === scopeKey &&
+    selectedBulkIds.length > 0;
 
   const handleDragEnd = async (event: DragEndEvent) => {
     const {active, over} = event;
@@ -183,50 +210,149 @@ export function TaskList({
     }
   };
 
+  const handleInlineSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!onInlineCreate) {
+      return;
+    }
+    const trimmed = inlineTitle.trim();
+    if (!trimmed) {
+      return;
+    }
+    setIsCreatingInline(true);
+    try {
+      await onInlineCreate(trimmed);
+      setInlineTitle('');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to add task.');
+    } finally {
+      setIsCreatingInline(false);
+    }
+  };
+
   return (
     <>
-      <div className="space-y-5">
-        {organizedGroups.map((group) => (
-          <div key={group.key} className="space-y-2">
-            {groupBy !== 'none' && (
-              <div className="flex items-center justify-between px-1">
-                <h3 className="text-xs font-semibold text-content-secondary">{group.label}</h3>
-                <span className="font-mono text-xs text-content-muted tabular-nums">
-                  {group.tasks.length}
-                </span>
-              </div>
-            )}
+      <div className="space-y-4">
+        {organizedGroups.map((group) => {
+          const isCollapsed =
+            groupBy !== 'none' && Boolean(collapsedGroupsByScope[activeScope]?.[group.key]);
 
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCenter}
-              onDragEnd={(event) => void handleDragEnd(event)}
+          return (
+            <div key={group.key} className="space-y-1.5">
+              {groupBy !== 'none' && (
+                <button
+                  type="button"
+                  onClick={() => toggleGroupCollapsed(activeScope, group.key)}
+                  className="flex w-full items-center justify-between rounded-md px-1.5 py-1 text-left hover:bg-surface-hover/50 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {isCollapsed ? (
+                      <ChevronRight className="h-3.5 w-3.5 text-content-muted shrink-0" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 text-content-muted shrink-0" />
+                    )}
+                    {group.color && (
+                      <span
+                        className="h-2 w-2 rounded-full shrink-0"
+                        style={{backgroundColor: group.color}}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <h3 className="text-xs font-semibold text-content-secondary truncate">
+                      {group.label}
+                    </h3>
+                  </div>
+                  <span className="font-mono text-xs text-content-muted tabular-nums">
+                    {group.tasks.length}
+                  </span>
+                </button>
+              )}
+
+              {!isCollapsed && (
+                <DndContext
+                  sensors={sensors}
+                  collisionDetection={closestCenter}
+                  onDragEnd={(event) => void handleDragEnd(event)}
+                >
+                  <SortableContext
+                    items={group.tasks.map((t) => t.id)}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    <div className={density === 'compact' ? 'space-y-1' : 'space-y-1.5'}>
+                      {group.tasks.map((task) => (
+                        <TaskItem
+                          key={task.id}
+                          task={task}
+                          isSelected={isDetailsOpen && selectedTaskId === task.id}
+                          isFocused={focusedTaskId === task.id}
+                          isBulkSelected={
+                            enableSelection &&
+                            Boolean(scopeKey) &&
+                            selectionScope === scopeKey &&
+                            selectedBulkIds.includes(task.id)
+                          }
+                          hasAnyBulkSelected={hasAnyBulkSelected}
+                          canDrag={canDrag}
+                          showProjectContext={showProjectContext}
+                          density={density}
+                          showDescriptions={showDescriptions}
+                          showLabels={showLabels}
+                          showDueTimes={showDueTimes}
+                          highlightQuery={highlightQuery}
+                          onSelect={handleSelectTask}
+                          onToggleBulkSelect={
+                            enableSelection && scopeKey
+                              ? (t) => toggleTaskSelection(t.id, scopeKey)
+                              : undefined
+                          }
+                          onToggleComplete={(t) => void handleToggleComplete(t)}
+                          onPriorityChange={(t, p) => void handlePriorityChange(t, p)}
+                          onToggleFavorite={(t) => void handleToggleFavorite(t)}
+                          menuHandlers={menuHandlers}
+                        />
+                      ))}
+                    </div>
+                  </SortableContext>
+                </DndContext>
+              )}
+            </div>
+          );
+        })}
+
+        {remainingCount > 0 && (
+          <div ref={sentinelRef} className="flex items-center justify-center pt-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => setVisibleLimit((prev) => prev + WINDOW_STEP)}
+              className="font-mono text-xs tabular-nums"
             >
-              <SortableContext
-                items={group.tasks.map((t) => t.id)}
-                strategy={verticalListSortingStrategy}
-              >
-                <div className="space-y-1.5">
-                  {group.tasks.map((task) => (
-                    <TaskItem
-                      key={task.id}
-                      task={task}
-                      isSelected={isDetailsOpen && selectedTaskId === task.id}
-                      canDrag={canDrag}
-                      showProjectContext={showProjectContext}
-                      highlightQuery={highlightQuery}
-                      onSelect={handleSelectTask}
-                      onToggleComplete={(t) => void handleToggleComplete(t)}
-                      onPriorityChange={(t, p) => void handlePriorityChange(t, p)}
-                      onToggleFavorite={(t) => void handleToggleFavorite(t)}
-                      menuHandlers={menuHandlers}
-                    />
-                  ))}
-                </div>
-              </SortableContext>
-            </DndContext>
+              Show more ({remainingCount} remaining)
+            </Button>
           </div>
-        ))}
+        )}
+
+        {onInlineCreate && (
+          <form
+            onSubmit={(e) => void handleInlineSubmit(e)}
+            className="flex items-center gap-2 rounded-lg border border-dashed border-border-default bg-surface-card/60 px-3 py-1.5 focus-within:border-accent-primary/60"
+          >
+            <Plus className="h-4 w-4 text-content-muted shrink-0" aria-hidden="true" />
+            <Input
+              value={inlineTitle}
+              onChange={(e) => setInlineTitle(e.target.value)}
+              placeholder={inlineCreatePlaceholder}
+              disabled={isCreatingInline}
+              className="h-8 border-transparent bg-transparent px-0 text-sm focus-visible:ring-0"
+            />
+            {inlineTitle.trim() && (
+              <Button type="submit" size="sm" variant="primary" disabled={isCreatingInline}>
+                Add
+              </Button>
+            )}
+          </form>
+        )}
       </div>
 
       <MoveToProjectDialog

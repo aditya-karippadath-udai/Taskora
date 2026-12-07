@@ -51,6 +51,8 @@ export function TaskOrganizationBar({
             <SelectItem value="created_at">Created Date</SelectItem>
             <SelectItem value="updated_at">Recently Updated</SelectItem>
             <SelectItem value="title">Alphabetical</SelectItem>
+            <SelectItem value="project">Project</SelectItem>
+            <SelectItem value="status">Status</SelectItem>
           </SelectContent>
         </Select>
         <IconButton
@@ -82,6 +84,10 @@ export function TaskOrganizationBar({
             <SelectItem value="priority">Priority</SelectItem>
             <SelectItem value="due_date">Due Date</SelectItem>
             <SelectItem value="status">Status</SelectItem>
+            <SelectItem value="project">Project</SelectItem>
+            <SelectItem value="section">Section</SelectItem>
+            <SelectItem value="label">Label</SelectItem>
+            <SelectItem value="created_at">Created Date</SelectItem>
           </SelectContent>
         </Select>
       </div>

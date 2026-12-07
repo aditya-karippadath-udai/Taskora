@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useState} from 'react';
-import {useSearchParams} from 'react-router-dom';
+import {useParams, useSearchParams} from 'react-router-dom';
 import {MoreHorizontal, Pencil, Plus, Tag, Trash2} from 'lucide-react';
 import {toast} from 'sonner';
 import {Button} from '@/components/ui/button';
@@ -22,6 +22,7 @@ import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {cn} from '@/utils/cn';
 
 export function LabelsPage() {
+  const {labelId: routeLabelId} = useParams<{labelId?: string}>();
   const [searchParams, setSearchParams] = useSearchParams();
   const labels = useLabelStore((state) => state.labels);
   const tasksByLabel = useLabelStore((state) => state.tasksByLabel);
@@ -31,14 +32,14 @@ export function LabelsPage() {
 
   const [query, setQuery] = useState('');
   const [selectedLabelId, setSelectedLabelId] = useState<string | null>(
-    searchParams.get('selected'),
+    routeLabelId ?? searchParams.get('selected'),
   );
   const [labelModalOpen, setLabelModalOpen] = useState(false);
   const [editingLabel, setEditingLabel] = useState<Label | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Label | null>(null);
 
   useEffect(() => {
-    const paramId = searchParams.get('selected');
+    const paramId = routeLabelId ?? searchParams.get('selected');
     if (paramId && labels.some((l) => l.id === paramId)) {
       setSelectedLabelId(paramId);
     } else if (!selectedLabelId && labels.length > 0) {
@@ -46,7 +47,7 @@ export function LabelsPage() {
     } else if (selectedLabelId && !labels.some((l) => l.id === selectedLabelId)) {
       setSelectedLabelId(labels[0]?.id ?? null);
     }
-  }, [labels, searchParams, selectedLabelId]);
+  }, [labels, routeLabelId, searchParams, selectedLabelId]);
 
   useEffect(() => {
     if (selectedLabelId) {

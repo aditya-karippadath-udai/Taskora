@@ -1,16 +1,25 @@
 import {create} from 'zustand';
 import {taskService} from '@/features/tasks/services/taskService';
+import {workspaceService} from '@/features/workspace/services/workspaceService';
 import type {
+  BulkUpdateTasksInput,
+  CompletedDateGroup,
+  CreateSavedFilterInput,
   CreateSubtaskInput,
   CreateTaskInput,
+  DashboardSummary,
   PriorityFilter,
+  SavedFilter,
   SearchTasksResponse,
   SortDirection,
   Task,
   TaskActivity,
   TaskGroupBy,
   TaskSortField,
+  TaskViewPageResult,
+  TaskViewQuery,
   TodayTasksResponse,
+  UpdateSavedFilterInput,
   UpdateSubtaskInput,
   UpdateTaskInput,
 } from '@/features/tasks/types/task';
@@ -22,9 +31,13 @@ interface TaskStoreState {
   allTasks: Task[];
   inboxTasks: Task[];
   todayTasks: TodayTasksResponse;
+  upcomingTasks: Task[];
+  overdueTasks: Task[];
   anytimeTasks: Task[];
   completedTasks: Task[];
   deletedTasks: Task[];
+  dashboardSummary: DashboardSummary | null;
+  savedFilters: SavedFilter[];
   projectTasksByProject: Record<string, Task[]>;
   subtasksByParent: Record<string, Task[]>;
   activityByTask: Record<string, TaskActivity[]>;
@@ -46,6 +59,18 @@ interface TaskStoreState {
   loadProjectTasks: (projectId: string) => Promise<Task[]>;
   loadSubtasks: (parentTaskId: string) => Promise<Task[]>;
   loadTaskActivity: (taskId: string) => Promise<TaskActivity[]>;
+  loadTasksByDateRange: (
+    startDate: string,
+    endDate: string,
+    includeCompleted?: boolean,
+  ) => Promise<Task[]>;
+  loadCompletedTasksPage: (options?: {
+    limit?: number;
+    offset?: number;
+    dateGroup?: CompletedDateGroup | 'all';
+    search?: string;
+  }) => Promise<TaskViewPageResult>;
+  loadTaskViewData: (query?: TaskViewQuery) => Promise<TaskViewPageResult>;
 
   createTask: (input: CreateTaskInput) => Promise<Task>;
   updateTask: (input: UpdateTaskInput) => Promise<Task>;
@@ -61,6 +86,14 @@ interface TaskStoreState {
   completeTask: (id: string) => Promise<Task>;
   reopenTask: (id: string) => Promise<Task>;
   duplicateTask: (id: string) => Promise<Task>;
+
+  bulkCompleteTasks: (taskIds: string[], completed: boolean) => Promise<Task[]>;
+  bulkUpdateTasks: (input: BulkUpdateTasksInput) => Promise<Task[]>;
+  bulkDeleteTasks: (taskIds: string[]) => Promise<void>;
+
+  createSavedFilter: (input: CreateSavedFilterInput) => Promise<SavedFilter>;
+  updateSavedFilter: (input: UpdateSavedFilterInput) => Promise<SavedFilter>;
+  deleteSavedFilter: (id: string) => Promise<void>;
 
   createSubtask: (input: CreateSubtaskInput) => Promise<Task>;
   updateSubtask: (input: UpdateSubtaskInput) => Promise<Task>;
@@ -112,9 +145,13 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
   allTasks: [],
   inboxTasks: [],
   todayTasks: {overdue: [], dueToday: [], completedToday: []},
+  upcomingTasks: [],
+  overdueTasks: [],
   anytimeTasks: [],
   completedTasks: [],
   deletedTasks: [],
+  dashboardSummary: null,
+  savedFilters: [],
   projectTasksByProject: {},
   subtasksByParent: {},
   activityByTask: {},
@@ -135,23 +172,41 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
   refreshAllViews: async () => {
     set({isLoading: true, error: null});
     try {
-      const [allTasks, inboxTasks, todayTasks, anytimeTasks, completedTasks, deletedTasks] =
-        await Promise.all([
-          taskService.getAllTasks(),
-          taskService.getInboxTasks(),
-          taskService.getTodayTasks(),
-          taskService.getAnytimeTasks(),
-          taskService.getCompletedTasks(),
-          taskService.getDeletedTasks(),
-        ]);
+      const [
+        allTasks,
+        inboxTasks,
+        todayTasks,
+        upcomingTasks,
+        overdueTasks,
+        anytimeTasks,
+        completedTasks,
+        deletedTasks,
+        dashboardSummary,
+        savedFilters,
+      ] = await Promise.all([
+        taskService.getAllTasks(),
+        taskService.getInboxTasks(),
+        taskService.getTodayTasks(),
+        taskService.getUpcomingTasks(),
+        taskService.getOverdueTasks(),
+        taskService.getAnytimeTasks(),
+        taskService.getCompletedTasks(),
+        taskService.getDeletedTasks(),
+        workspaceService.getDashboardSummary(),
+        workspaceService.getSavedFilters(),
+      ]);
 
       set({
         allTasks,
         inboxTasks,
         todayTasks,
+        upcomingTasks,
+        overdueTasks,
         anytimeTasks,
         completedTasks,
         deletedTasks,
+        dashboardSummary,
+        savedFilters,
         isLoading: false,
         hasLoaded: true,
       });
@@ -209,6 +264,18 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
       },
     }));
     return entries;
+  },
+
+  loadTasksByDateRange: async (startDate, endDate, includeCompleted = true) => {
+    return taskService.getTasksByDateRange(startDate, endDate, includeCompleted);
+  },
+
+  loadCompletedTasksPage: async (options = {}) => {
+    return taskService.getCompletedTasksByDate(options);
+  },
+
+  loadTaskViewData: async (query = {}) => {
+    return taskService.getTaskViewData(query);
   },
 
   createTask: async (input) => {
@@ -327,6 +394,46 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     }
     await get().refreshAllViews();
     await syncLoadedProjectsAndLabels([]);
+  },
+
+  bulkCompleteTasks: async (taskIds, completed) => {
+    const updated = await taskService.bulkCompleteTasks(taskIds, completed);
+    await get().refreshAllViews();
+    await syncLoadedProjectsAndLabels(updated.map((t) => t.projectId));
+    return updated;
+  },
+
+  bulkUpdateTasks: async (input) => {
+    const updated = await taskService.bulkUpdateTasks(input);
+    await get().refreshAllViews();
+    await syncLoadedProjectsAndLabels([input.projectId, ...updated.map((t) => t.projectId)]);
+    return updated;
+  },
+
+  bulkDeleteTasks: async (taskIds) => {
+    await taskService.bulkDeleteTasks(taskIds);
+    await get().refreshAllViews();
+    await syncLoadedProjectsAndLabels([]);
+  },
+
+  createSavedFilter: async (input) => {
+    const created = await workspaceService.createSavedFilter(input);
+    const savedFilters = await workspaceService.getSavedFilters();
+    set({savedFilters});
+    return created;
+  },
+
+  updateSavedFilter: async (input) => {
+    const updated = await workspaceService.updateSavedFilter(input);
+    const savedFilters = await workspaceService.getSavedFilters();
+    set({savedFilters});
+    return updated;
+  },
+
+  deleteSavedFilter: async (id) => {
+    await workspaceService.deleteSavedFilter(id);
+    const savedFilters = await workspaceService.getSavedFilters();
+    set({savedFilters});
   },
 
   searchTasks: async (query) => {

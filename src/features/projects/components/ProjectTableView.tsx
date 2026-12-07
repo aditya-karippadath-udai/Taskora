@@ -14,24 +14,30 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {TaskCheckbox} from '@/features/tasks/components/TaskCheckbox';
 import {TaskPriorityIndicator} from '@/features/tasks/components/TaskPriority';
-import {TaskActionsDropdown, type TaskMenuHandlers} from '@/features/tasks/components/TaskMenu';
+import {TaskActionsDropdown} from '@/features/tasks/components/TaskMenu';
 import {MoveToProjectDialog} from '@/features/tasks/components/MoveToProjectDialog';
 import {LabelBadge} from '@/features/labels/components/LabelBadge';
+import {useTaskActions} from '@/features/tasks/hooks/useTaskActions';
 import type {Project, Section} from '@/features/projects/types/project';
-import type {Task, TaskPriority} from '@/features/tasks/types/task';
+import type {Task} from '@/features/tasks/types/task';
 import {
   formatDueDateLabel,
   formatDurationLabel,
+  formatTimestamp,
   isTaskOverdue,
 } from '@/features/tasks/utils/taskValidation';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
-import {useUIStore} from '@/stores/uiStore';
+import {useSelectionStore} from '@/stores/selectionStore';
+import {useViewPreferencesStore} from '@/stores/viewPreferencesStore';
+import {createDefaultViewPreferences} from '@/features/workspace/services/webWorkspaceStorage';
 import {cn} from '@/utils/cn';
 
-type TableSortColumn = 'title' | 'status' | 'priority' | 'due_date' | 'section' | 'duration';
+type TableSortColumn =
+  'title' | 'status' | 'priority' | 'due_date' | 'section' | 'duration' | 'created_at';
 
-type OptionalColumnKey = 'status' | 'priority' | 'due_date' | 'labels' | 'section' | 'duration';
+type OptionalColumnKey =
+  'status' | 'priority' | 'due_date' | 'labels' | 'section' | 'duration' | 'created_at';
 
 const OPTIONAL_COLUMN_LABELS: {key: OptionalColumnKey; label: string}[] = [
   {key: 'status', label: 'Status'},
@@ -40,7 +46,19 @@ const OPTIONAL_COLUMN_LABELS: {key: OptionalColumnKey; label: string}[] = [
   {key: 'labels', label: 'Labels'},
   {key: 'section', label: 'Section'},
   {key: 'duration', label: 'Est. Duration'},
+  {key: 'created_at', label: 'Created Date'},
 ];
+
+const DEFAULT_WIDTHS: Record<string, number> = {
+  title: 260,
+  status: 110,
+  priority: 105,
+  due_date: 135,
+  labels: 170,
+  section: 140,
+  duration: 120,
+  created_at: 165,
+};
 
 export function ProjectTableView({
   project,
@@ -53,19 +71,34 @@ export function ProjectTableView({
   tasks: Task[];
   showCompleted: boolean;
 }) {
+  const scopeKey = `project:${project.id}`;
   const selectedTaskId = useDetailsPanelStore((state) => state.selectedTaskId);
   const isDetailsOpen = useDetailsPanelStore((state) => state.isOpen);
-  const openTaskPanel = useDetailsPanelStore((state) => state.openTaskPanel);
-  const openTaskEditor = useUIStore((state) => state.openTaskEditor);
+
+  const selectedBulkIds = useSelectionStore((state) => state.selectedTaskIds);
+  const selectionScope = useSelectionStore((state) => state.selectionScope);
+  const toggleTaskSelection = useSelectionStore((state) => state.toggleTaskSelection);
+  const selectAllInScope = useSelectionStore((state) => state.selectAllInScope);
+  const clearSelection = useSelectionStore((state) => state.clearSelection);
+
+  const prefs = useViewPreferencesStore(
+    (state) => state.prefsByScope[scopeKey] ?? createDefaultViewPreferences(scopeKey),
+  );
+  const updatePreferences = useViewPreferencesStore((state) => state.updatePreferences);
 
   const createTask = useTaskStore((state) => state.createTask);
-  const updateTask = useTaskStore((state) => state.updateTask);
-  const completeTask = useTaskStore((state) => state.completeTask);
-  const reopenTask = useTaskStore((state) => state.reopenTask);
-  const duplicateTask = useTaskStore((state) => state.duplicateTask);
-  const deleteTask = useTaskStore((state) => state.deleteTask);
-  const loadSubtasks = useTaskStore((state) => state.loadSubtasks);
-  const loadTaskActivity = useTaskStore((state) => state.loadTaskActivity);
+
+  const {
+    deleteTarget,
+    setDeleteTarget,
+    moveTarget,
+    setMoveTarget,
+    handleSelectTask,
+    handleToggleComplete,
+    handlePriorityChange,
+    confirmSoftDelete,
+    menuHandlers,
+  } = useTaskActions();
 
   const [sortColumn, setSortColumn] = useState<TableSortColumn>('priority');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
@@ -76,11 +109,10 @@ export function ProjectTableView({
     labels: true,
     section: true,
     duration: true,
+    created_at: false,
   });
 
   const [quickRowTitle, setQuickRowTitle] = useState('');
-  const [moveTaskTarget, setMoveTaskTarget] = useState<Task | null>(null);
-  const [deleteTaskTarget, setDeleteTaskTarget] = useState<Task | null>(null);
 
   const sectionNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -125,6 +157,8 @@ export function ProjectTableView({
         }
         case 'duration':
           return ((a.estimatedDuration ?? 0) - (b.estimatedDuration ?? 0)) * factor;
+        case 'created_at':
+          return a.createdAt.localeCompare(b.createdAt) * factor;
         default:
           return a.position - b.position;
       }
@@ -151,51 +185,37 @@ export function ProjectTableView({
     );
   };
 
-  const handleSelectTask = (task: Task) => {
-    openTaskPanel(task);
-    void loadSubtasks(task.id);
-    void loadTaskActivity(task.id);
+  const getColWidth = (key: string) => prefs.columnWidths[key] ?? DEFAULT_WIDTHS[key] ?? 140;
+
+  const startResize = (key: string, event: React.MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startWidth = getColWidth(key);
+
+    const onMouseMove = (moveEvt: MouseEvent) => {
+      const nextWidth = Math.max(85, Math.min(540, startWidth + (moveEvt.clientX - startX)));
+      void updatePreferences(scopeKey, {
+        columnWidths: {
+          ...prefs.columnWidths,
+          [key]: nextWidth,
+        },
+      });
+    };
+
+    const onMouseUp = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
   };
 
-  const handleToggleComplete = async (task: Task) => {
-    try {
-      if (task.status === 'completed') {
-        await reopenTask(task.id);
-      } else {
-        await completeTask(task.id);
-      }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to update task.');
-    }
-  };
-
-  const handlePriorityChange = async (task: Task, priority: TaskPriority) => {
-    try {
-      await updateTask({id: task.id, priority});
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to update priority.');
-    }
-  };
-
-  const handleDuplicateTask = async (task: Task) => {
-    try {
-      const copy = await duplicateTask(task.id);
-      toast.success(`Duplicated "${task.title}"`);
-      openTaskPanel(copy);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to duplicate task.');
-    }
-  };
-
-  const menuHandlers: TaskMenuHandlers = {
-    onOpenDetails: handleSelectTask,
-    onEdit: (task) => openTaskEditor(task),
-    onMoveTo: (task) => setMoveTaskTarget(task),
-    onToggleComplete: (task) => void handleToggleComplete(task),
-    onToggleFavorite: (task) => void updateTask({id: task.id, isFavorite: !task.isFavorite}),
-    onDuplicate: (task) => void handleDuplicateTask(task),
-    onDelete: (task) => setDeleteTaskTarget(task),
-  };
+  const activeScopeSelected = selectionScope === scopeKey ? selectedBulkIds : [];
+  const allSelected =
+    sortedTasks.length > 0 && sortedTasks.every((t) => activeScopeSelected.includes(t.id));
+  const cellPy = prefs.density === 'compact' ? 'py-1.5' : 'py-2.5';
 
   const handleQuickAddRow = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -252,11 +272,40 @@ export function ProjectTableView({
 
       {/* Table Container */}
       <div className="overflow-x-auto rounded-xl border border-border-default bg-surface-card">
-        <table className="min-w-full border-collapse text-left text-sm">
+        <table className="min-w-full table-fixed border-collapse text-left text-sm">
           <thead>
             <tr className="border-b border-border-default bg-surface-secondary/60 text-xs font-semibold text-content-secondary">
-              <th className="w-10 px-3 py-2.5" aria-label="Done" />
-              <th className="px-3 py-2.5">
+              <th className="w-9 px-2.5 py-2.5 text-center">
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={allSelected}
+                  aria-label="Select all project tasks"
+                  onClick={() => {
+                    if (allSelected) {
+                      clearSelection();
+                    } else {
+                      selectAllInScope(
+                        sortedTasks.map((t) => t.id),
+                        scopeKey,
+                      );
+                    }
+                  }}
+                  className={cn(
+                    'mx-auto flex h-3.5 w-3.5 items-center justify-center rounded-xs border transition-colors cursor-pointer',
+                    allSelected
+                      ? 'border-accent-primary bg-accent-primary text-white'
+                      : 'border-border-strong bg-surface-primary hover:border-accent-primary',
+                  )}
+                >
+                  {allSelected && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
+                </button>
+              </th>
+              <th className="w-9 px-2 py-2.5" aria-label="Done" />
+              <th
+                style={{width: `${getColWidth('title')}px`, minWidth: `${getColWidth('title')}px`}}
+                className="relative px-3 py-2.5"
+              >
                 <button
                   type="button"
                   onClick={() => toggleSort('title')}
@@ -265,9 +314,21 @@ export function ProjectTableView({
                   Task name
                   {renderSortIcon('title')}
                 </button>
+                <span
+                  role="separator"
+                  aria-orientation="vertical"
+                  onMouseDown={(e) => startResize('title', e)}
+                  className="absolute right-0 top-1.5 bottom-1.5 w-1.5 cursor-col-resize rounded hover:bg-accent-primary/50"
+                />
               </th>
               {visibleCols.status && (
-                <th className="px-3 py-2.5">
+                <th
+                  style={{
+                    width: `${getColWidth('status')}px`,
+                    minWidth: `${getColWidth('status')}px`,
+                  }}
+                  className="relative px-3 py-2.5"
+                >
                   <button
                     type="button"
                     onClick={() => toggleSort('status')}
@@ -276,10 +337,22 @@ export function ProjectTableView({
                     Status
                     {renderSortIcon('status')}
                   </button>
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    onMouseDown={(e) => startResize('status', e)}
+                    className="absolute right-0 top-1.5 bottom-1.5 w-1.5 cursor-col-resize rounded hover:bg-accent-primary/50"
+                  />
                 </th>
               )}
               {visibleCols.priority && (
-                <th className="px-3 py-2.5">
+                <th
+                  style={{
+                    width: `${getColWidth('priority')}px`,
+                    minWidth: `${getColWidth('priority')}px`,
+                  }}
+                  className="relative px-3 py-2.5"
+                >
                   <button
                     type="button"
                     onClick={() => toggleSort('priority')}
@@ -288,10 +361,22 @@ export function ProjectTableView({
                     Priority
                     {renderSortIcon('priority')}
                   </button>
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    onMouseDown={(e) => startResize('priority', e)}
+                    className="absolute right-0 top-1.5 bottom-1.5 w-1.5 cursor-col-resize rounded hover:bg-accent-primary/50"
+                  />
                 </th>
               )}
               {visibleCols.due_date && (
-                <th className="px-3 py-2.5">
+                <th
+                  style={{
+                    width: `${getColWidth('due_date')}px`,
+                    minWidth: `${getColWidth('due_date')}px`,
+                  }}
+                  className="relative px-3 py-2.5"
+                >
                   <button
                     type="button"
                     onClick={() => toggleSort('due_date')}
@@ -300,11 +385,39 @@ export function ProjectTableView({
                     Due date
                     {renderSortIcon('due_date')}
                   </button>
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    onMouseDown={(e) => startResize('due_date', e)}
+                    className="absolute right-0 top-1.5 bottom-1.5 w-1.5 cursor-col-resize rounded hover:bg-accent-primary/50"
+                  />
                 </th>
               )}
-              {visibleCols.labels && <th className="px-3 py-2.5 whitespace-nowrap">Labels</th>}
+              {visibleCols.labels && (
+                <th
+                  style={{
+                    width: `${getColWidth('labels')}px`,
+                    minWidth: `${getColWidth('labels')}px`,
+                  }}
+                  className="relative px-3 py-2.5 whitespace-nowrap"
+                >
+                  Labels
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    onMouseDown={(e) => startResize('labels', e)}
+                    className="absolute right-0 top-1.5 bottom-1.5 w-1.5 cursor-col-resize rounded hover:bg-accent-primary/50"
+                  />
+                </th>
+              )}
               {visibleCols.section && (
-                <th className="px-3 py-2.5">
+                <th
+                  style={{
+                    width: `${getColWidth('section')}px`,
+                    minWidth: `${getColWidth('section')}px`,
+                  }}
+                  className="relative px-3 py-2.5"
+                >
                   <button
                     type="button"
                     onClick={() => toggleSort('section')}
@@ -313,10 +426,22 @@ export function ProjectTableView({
                     Section
                     {renderSortIcon('section')}
                   </button>
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    onMouseDown={(e) => startResize('section', e)}
+                    className="absolute right-0 top-1.5 bottom-1.5 w-1.5 cursor-col-resize rounded hover:bg-accent-primary/50"
+                  />
                 </th>
               )}
               {visibleCols.duration && (
-                <th className="px-3 py-2.5">
+                <th
+                  style={{
+                    width: `${getColWidth('duration')}px`,
+                    minWidth: `${getColWidth('duration')}px`,
+                  }}
+                  className="relative px-3 py-2.5"
+                >
                   <button
                     type="button"
                     onClick={() => toggleSort('duration')}
@@ -325,6 +450,36 @@ export function ProjectTableView({
                     Est. duration
                     {renderSortIcon('duration')}
                   </button>
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    onMouseDown={(e) => startResize('duration', e)}
+                    className="absolute right-0 top-1.5 bottom-1.5 w-1.5 cursor-col-resize rounded hover:bg-accent-primary/50"
+                  />
+                </th>
+              )}
+              {visibleCols.created_at && (
+                <th
+                  style={{
+                    width: `${getColWidth('created_at')}px`,
+                    minWidth: `${getColWidth('created_at')}px`,
+                  }}
+                  className="relative px-3 py-2.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('created_at')}
+                    className="inline-flex items-center gap-1.5 hover:text-content-main cursor-pointer whitespace-nowrap"
+                  >
+                    Created date
+                    {renderSortIcon('created_at')}
+                  </button>
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    onMouseDown={(e) => startResize('created_at', e)}
+                    className="absolute right-0 top-1.5 bottom-1.5 w-1.5 cursor-col-resize rounded hover:bg-accent-primary/50"
+                  />
                 </th>
               )}
               <th className="w-10 px-2 py-2.5" aria-label="Actions" />
@@ -335,8 +490,13 @@ export function ProjectTableView({
             {sortedTasks.map((task) => {
               const isCompleted = task.status === 'completed';
               const isSelected = isDetailsOpen && selectedTaskId === task.id;
+              const isBulkSelected =
+                selectionScope === scopeKey && selectedBulkIds.includes(task.id);
               const overdue = isTaskOverdue(task);
-              const dueLabel = formatDueDateLabel(task.dueDate, task.dueTime);
+              const dueLabel = formatDueDateLabel(
+                task.dueDate,
+                prefs.showDueTimes ? task.dueTime : null,
+              );
               const durationLabel = formatDurationLabel(task.estimatedDuration);
               const sectionLabel = task.sectionId
                 ? (sectionNameById.get(task.sectionId) ?? 'Unsectioned')
@@ -348,10 +508,35 @@ export function ProjectTableView({
                   onClick={() => handleSelectTask(task)}
                   className={cn(
                     'transition-colors cursor-pointer',
-                    isSelected ? 'bg-surface-active' : 'hover:bg-surface-hover/60',
+                    isBulkSelected
+                      ? 'bg-accent-primary-subtle/25'
+                      : isSelected
+                        ? 'bg-surface-active'
+                        : 'hover:bg-surface-hover/60',
                   )}
                 >
-                  <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
+                  <td
+                    className={cn('px-2.5 text-center', cellPy)}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={isBulkSelected}
+                      aria-label={`Select "${task.title}"`}
+                      onClick={() => toggleTaskSelection(task.id, scopeKey)}
+                      className={cn(
+                        'mx-auto flex h-3.5 w-3.5 items-center justify-center rounded-xs border transition-colors cursor-pointer',
+                        isBulkSelected
+                          ? 'border-accent-primary bg-accent-primary text-white'
+                          : 'border-border-strong bg-surface-primary hover:border-accent-primary',
+                      )}
+                    >
+                      {isBulkSelected && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
+                    </button>
+                  </td>
+
+                  <td className={cn('px-2', cellPy)} onClick={(e) => e.stopPropagation()}>
                     <TaskCheckbox
                       checked={isCompleted}
                       priority={task.priority}
@@ -360,7 +545,7 @@ export function ProjectTableView({
                     />
                   </td>
 
-                  <td className="px-3 py-2.5 max-w-xs">
+                  <td className={cn('px-3', cellPy)}>
                     <div className="flex items-center gap-2 min-w-0">
                       <span
                         className={cn(
@@ -380,7 +565,7 @@ export function ProjectTableView({
                   </td>
 
                   {visibleCols.status && (
-                    <td className="px-3 py-2.5 whitespace-nowrap">
+                    <td className={cn('px-3 whitespace-nowrap', cellPy)}>
                       <span
                         className={cn(
                           'inline-flex items-center rounded px-2 py-0.5 text-xs font-medium',
@@ -396,7 +581,7 @@ export function ProjectTableView({
 
                   {visibleCols.priority && (
                     <td
-                      className="px-3 py-2.5 whitespace-nowrap"
+                      className={cn('px-3 whitespace-nowrap', cellPy)}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <TaskPriorityIndicator
@@ -407,7 +592,12 @@ export function ProjectTableView({
                   )}
 
                   {visibleCols.due_date && (
-                    <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs tabular-nums">
+                    <td
+                      className={cn(
+                        'px-3 whitespace-nowrap font-mono text-xs tabular-nums',
+                        cellPy,
+                      )}
+                    >
                       {dueLabel ? (
                         <span
                           className={cn(
@@ -423,9 +613,9 @@ export function ProjectTableView({
                   )}
 
                   {visibleCols.labels && (
-                    <td className="px-3 py-2.5">
+                    <td className={cn('px-3', cellPy)}>
                       {task.labels.length > 0 ? (
-                        <div className="flex flex-wrap items-center gap-1 max-w-48">
+                        <div className="flex flex-wrap items-center gap-1">
                           {task.labels.map((label) => (
                             <LabelBadge key={label.id} label={label} size="xs" />
                           ))}
@@ -437,18 +627,42 @@ export function ProjectTableView({
                   )}
 
                   {visibleCols.section && (
-                    <td className="px-3 py-2.5 whitespace-nowrap text-xs text-content-secondary">
+                    <td
+                      className={cn(
+                        'px-3 whitespace-nowrap text-xs text-content-secondary truncate',
+                        cellPy,
+                      )}
+                    >
                       {sectionLabel}
                     </td>
                   )}
 
                   {visibleCols.duration && (
-                    <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-content-secondary tabular-nums">
+                    <td
+                      className={cn(
+                        'px-3 whitespace-nowrap font-mono text-xs text-content-secondary tabular-nums',
+                        cellPy,
+                      )}
+                    >
                       {durationLabel ?? '—'}
                     </td>
                   )}
 
-                  <td className="px-2 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
+                  {visibleCols.created_at && (
+                    <td
+                      className={cn(
+                        'px-3 whitespace-nowrap font-mono text-xs text-content-muted tabular-nums',
+                        cellPy,
+                      )}
+                    >
+                      {formatTimestamp(task.createdAt)}
+                    </td>
+                  )}
+
+                  <td
+                    className={cn('px-2 text-right', cellPy)}
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <TaskActionsDropdown task={task} handlers={menuHandlers} />
                   </td>
                 </tr>
@@ -457,7 +671,7 @@ export function ProjectTableView({
 
             {sortedTasks.length === 0 && (
               <tr>
-                <td colSpan={9} className="px-4 py-8 text-center text-xs text-content-muted">
+                <td colSpan={11} className="px-4 py-8 text-center text-xs text-content-muted">
                   No tasks match the current view filter. Add a task below.
                 </td>
               </tr>
@@ -486,39 +700,31 @@ export function ProjectTableView({
       </div>
 
       <MoveToProjectDialog
-        task={moveTaskTarget}
-        open={Boolean(moveTaskTarget)}
+        task={moveTarget}
+        open={Boolean(moveTarget)}
         onOpenChange={(open) => {
           if (!open) {
-            setMoveTaskTarget(null);
+            setMoveTarget(null);
           }
         }}
       />
 
       <ConfirmDialog
-        open={Boolean(deleteTaskTarget)}
+        open={Boolean(deleteTarget)}
         onOpenChange={(open) => {
           if (!open) {
-            setDeleteTaskTarget(null);
+            setDeleteTarget(null);
           }
         }}
         title="Move task to Trash?"
         description={
-          deleteTaskTarget
-            ? `"${deleteTaskTarget.title}" and any nested subtasks will be moved to Trash.`
+          deleteTarget
+            ? `"${deleteTarget.title}" and any nested subtasks will be moved to Trash.`
             : ''
         }
         confirmLabel="Move to Trash"
         variant="danger"
-        onConfirm={() => {
-          if (deleteTaskTarget) {
-            const target = deleteTaskTarget;
-            setDeleteTaskTarget(null);
-            void deleteTask(target.id).then(() =>
-              toast.success(`Moved "${target.title}" to Trash`),
-            );
-          }
-        }}
+        onConfirm={() => void confirmSoftDelete()}
       />
     </div>
   );

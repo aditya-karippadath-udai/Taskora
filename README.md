@@ -32,6 +32,17 @@ Taskora is a standalone, local-first desktop productivity and task management wo
   - **List View** with collapsible sections and cross-section drag-and-drop, **Board View** (Kanban columns), and **Table View** with sortable headers and column toggles.
   - **Project Details** (`/projects/:projectId`), **Projects Directory** (`/projects`), **Labels Workspace** (`/labels`), **Favorites** (`/favorites`), **Filters** (`/filters`), **Live Sidebar** with project reordering & context menus, and extended **Global Search (`Ctrl+K`)**.
 
+### Phase 4: Main Navigation & Advanced Task Views
+- **SQLite Migration v4 (`src-tauri/src/database/migrations.rs`)**:
+  - Added `last_accessed_at` on `projects`, 5 composite/view query indexes on `tasks`, plus `recent_searches`, `view_preferences`, and `saved_filters` tables.
+- **Rust Backend Commands (`src-tauri/src/commands/workspace_commands.rs`, `task_commands.rs`)**:
+  - Paginated view queries (`get_task_view_data`, `get_completed_tasks_by_date`), dashboard metrics & 7-day completion stats (`get_dashboard_summary`), bulk actions (`bulk_complete_tasks`, `bulk_update_tasks`, `bulk_delete_tasks`), recent search history, scoped view preferences, and saved filter CRUD.
+- **Navigation, Views, Calendar & Shortcuts**:
+  - **Sidebar**: `Inbox` (`Ctrl+1`), `Today` (`Ctrl+2`), `Upcoming` (`Ctrl+3`), `Anytime` (`Ctrl+4`), `Completed`, `Favorites` (projects + filters), `Projects` (draggable + context menu), `Labels` (colors + counts), `Filters` (saved custom views), `Settings`, collapsed tooltips, and customizable section visibility.
+  - **Multi-View Task Workspaces**: Reusable **List**, **Board** (collapsible columns by status/priority/due date/project + cross-column drag), and **Table** (sortable + toggleable + draggable column width resizing) views with `PageCustomizationPopover` (density, descriptions, labels, due times), `BulkActionToolbar`, and windowed rendering for large task lists.
+  - **Calendar & Pages**: Local-date **Daily / Weekly / Monthly Calendar** with drag-and-drop rescheduling inside **Upcoming**, enhanced **Dashboard**, **Today** (Overdue, All-Day, Scheduled, Completed), **Anytime**, **Completed & Trash**, **Favorites**, and **Saved Filters**.
+  - **Search & Keyboard Navigation**: Persistent recent search history + Up/Down/Enter navigation in `GlobalSearchModal`, plus `Enter` (open focused task) and `Space` (complete/reopen focused task).
+
 ---
 
 ## Development & Test Commands

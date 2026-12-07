@@ -23,6 +23,10 @@ import {
   ArrowLeft,
   ArrowRight,
   CalendarDays,
+  Check,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   GitBranch,
   MoreHorizontal,
   Pencil,
@@ -51,6 +55,7 @@ import {
 } from '@/features/tasks/components/TaskMenu';
 import {MoveToProjectDialog} from '@/features/tasks/components/MoveToProjectDialog';
 import {LabelBadge} from '@/features/labels/components/LabelBadge';
+import {useTaskActions} from '@/features/tasks/hooks/useTaskActions';
 import type {Project, Section} from '@/features/projects/types/project';
 import type {Task, TaskPriority} from '@/features/tasks/types/task';
 import {formatDueDateLabel, isTaskOverdue} from '@/features/tasks/utils/taskValidation';
@@ -58,7 +63,8 @@ import {validateSectionName} from '@/features/projects/utils/projectMeta';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
-import {useUIStore} from '@/stores/uiStore';
+import {useSelectionStore} from '@/stores/selectionStore';
+import {useViewPreferencesStore} from '@/stores/viewPreferencesStore';
 import {cn} from '@/utils/cn';
 
 const UNSECTIONED_COLUMN_ID = 'board-col:unsectioned';
@@ -80,7 +86,10 @@ function parseColumnId(columnId: string): string | null | undefined {
 function BoardTaskCard({
   task,
   isSelected,
+  isBulkSelected,
+  hasAnyBulkSelected,
   onSelect,
+  onToggleBulkSelect,
   onToggleComplete,
   onPriorityChange,
   onToggleFavorite,
@@ -88,7 +97,10 @@ function BoardTaskCard({
 }: {
   task: Task;
   isSelected: boolean;
+  isBulkSelected: boolean;
+  hasAnyBulkSelected: boolean;
   onSelect: (task: Task) => void;
+  onToggleBulkSelect: (task: Task) => void;
   onToggleComplete: (task: Task) => void;
   onPriorityChange: (task: Task, priority: TaskPriority) => void;
   onToggleFavorite: (task: Task) => void;
@@ -118,12 +130,35 @@ function BoardTaskCard({
         className={cn(
           'group rounded-lg border p-3 transition-colors cursor-pointer space-y-2',
           isDragging && 'opacity-50 shadow-(--shadow-elevated)',
-          isSelected
-            ? 'border-accent-primary/60 bg-surface-active'
-            : 'border-border-subtle bg-surface-card hover:border-border-default hover:bg-surface-hover/70',
+          isBulkSelected
+            ? 'border-accent-primary/60 bg-accent-primary-subtle/30'
+            : isSelected
+              ? 'border-accent-primary/60 bg-surface-active'
+              : 'border-border-subtle bg-surface-card hover:border-border-default hover:bg-surface-hover/70',
         )}
       >
         <div className="flex items-start gap-2">
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={isBulkSelected}
+            aria-label={`Select "${task.title}"`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleBulkSelect(task);
+            }}
+            className={cn(
+              'mt-1 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-xs border transition-all cursor-pointer',
+              isBulkSelected
+                ? 'border-accent-primary bg-accent-primary text-white opacity-100'
+                : hasAnyBulkSelected
+                  ? 'border-border-strong bg-surface-primary opacity-100 hover:border-accent-primary'
+                  : 'border-border-strong bg-surface-primary opacity-0 group-hover:opacity-100 hover:border-accent-primary',
+            )}
+          >
+            {isBulkSelected && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
+          </button>
+
           <div className="mt-0.5" onClick={(e) => e.stopPropagation()}>
             <TaskCheckbox
               checked={isCompleted}
@@ -215,13 +250,22 @@ function BoardTaskCard({
   );
 }
 
-function DroppableBoardColumn({id, children}: {id: string; children: React.ReactNode}) {
+function DroppableBoardColumn({
+  id,
+  collapsed = false,
+  children,
+}: {
+  id: string;
+  collapsed?: boolean;
+  children: React.ReactNode;
+}) {
   const {setNodeRef, isOver} = useDroppable({id});
   return (
     <div
       ref={setNodeRef}
       className={cn(
-        'flex w-76 shrink-0 flex-col rounded-xl border border-border-default bg-surface-secondary/50 p-3 transition-colors max-h-[calc(100vh-290px)]',
+        'flex shrink-0 flex-col rounded-xl border border-border-default bg-surface-secondary/50 transition-all max-h-[calc(100vh-290px)]',
+        collapsed ? 'w-14 items-center p-2' : 'w-76 p-3',
         isOver && 'border-accent-primary/60 bg-accent-primary-subtle/20',
       )}
     >
@@ -241,10 +285,17 @@ export function ProjectBoardView({
   tasks: Task[];
   showCompleted: boolean;
 }) {
+  const scopeKey = `project:${project.id}`;
   const selectedTaskId = useDetailsPanelStore((state) => state.selectedTaskId);
   const isDetailsOpen = useDetailsPanelStore((state) => state.isOpen);
-  const openTaskPanel = useDetailsPanelStore((state) => state.openTaskPanel);
-  const openTaskEditor = useUIStore((state) => state.openTaskEditor);
+
+  const selectedBulkIds = useSelectionStore((state) => state.selectedTaskIds);
+  const selectionScope = useSelectionStore((state) => state.selectionScope);
+  const toggleTaskSelection = useSelectionStore((state) => state.toggleTaskSelection);
+  const selectAllInScope = useSelectionStore((state) => state.selectAllInScope);
+
+  const collapsedGroupsByScope = useViewPreferencesStore((state) => state.collapsedGroupsByScope);
+  const toggleGroupCollapsed = useViewPreferencesStore((state) => state.toggleGroupCollapsed);
 
   const createSection = useProjectStore((state) => state.createSection);
   const updateSection = useProjectStore((state) => state.updateSection);
@@ -252,15 +303,21 @@ export function ProjectBoardView({
   const reorderSections = useProjectStore((state) => state.reorderSections);
 
   const createTask = useTaskStore((state) => state.createTask);
-  const updateTask = useTaskStore((state) => state.updateTask);
-  const completeTask = useTaskStore((state) => state.completeTask);
-  const reopenTask = useTaskStore((state) => state.reopenTask);
-  const duplicateTask = useTaskStore((state) => state.duplicateTask);
-  const deleteTask = useTaskStore((state) => state.deleteTask);
   const moveTaskToSection = useTaskStore((state) => state.moveTaskToSection);
   const reorderTasks = useTaskStore((state) => state.reorderTasks);
-  const loadSubtasks = useTaskStore((state) => state.loadSubtasks);
-  const loadTaskActivity = useTaskStore((state) => state.loadTaskActivity);
+
+  const {
+    deleteTarget,
+    setDeleteTarget,
+    moveTarget,
+    setMoveTarget,
+    handleSelectTask,
+    handleToggleComplete,
+    handlePriorityChange,
+    handleToggleFavorite,
+    confirmSoftDelete,
+    menuHandlers,
+  } = useTaskActions();
 
   const [addingColumnKey, setAddingColumnKey] = useState<string | null>(null);
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -271,8 +328,6 @@ export function ProjectBoardView({
   const [renameSectionValue, setRenameSectionValue] = useState('');
 
   const [deleteSectionTarget, setDeleteSectionTarget] = useState<Section | null>(null);
-  const [deleteTaskTarget, setDeleteTaskTarget] = useState<Task | null>(null);
-  const [moveTaskTarget, setMoveTaskTarget] = useState<Task | null>(null);
   const [activeDragTaskId, setActiveDragTaskId] = useState<string | null>(null);
 
   const sensors = useSensors(
@@ -309,59 +364,7 @@ export function ProjectBoardView({
     [tasks, activeDragTaskId],
   );
 
-  const handleSelectTask = (task: Task) => {
-    openTaskPanel(task);
-    void loadSubtasks(task.id);
-    void loadTaskActivity(task.id);
-  };
-
-  const handleToggleComplete = async (task: Task) => {
-    try {
-      if (task.status === 'completed') {
-        await reopenTask(task.id);
-      } else {
-        await completeTask(task.id);
-      }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to update task.');
-    }
-  };
-
-  const handlePriorityChange = async (task: Task, priority: TaskPriority) => {
-    try {
-      await updateTask({id: task.id, priority});
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to update priority.');
-    }
-  };
-
-  const handleToggleFavorite = async (task: Task) => {
-    try {
-      await updateTask({id: task.id, isFavorite: !task.isFavorite});
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to update favorite.');
-    }
-  };
-
-  const handleDuplicateTask = async (task: Task) => {
-    try {
-      const copy = await duplicateTask(task.id);
-      toast.success(`Duplicated "${task.title}"`);
-      openTaskPanel(copy);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to duplicate task.');
-    }
-  };
-
-  const menuHandlers: TaskMenuHandlers = {
-    onOpenDetails: handleSelectTask,
-    onEdit: (task) => openTaskEditor(task),
-    onMoveTo: (task) => setMoveTaskTarget(task),
-    onToggleComplete: (task) => void handleToggleComplete(task),
-    onToggleFavorite: (task) => void handleToggleFavorite(task),
-    onDuplicate: (task) => void handleDuplicateTask(task),
-    onDelete: (task) => setDeleteTaskTarget(task),
-  };
+  const hasAnyBulkSelected = selectionScope === scopeKey && selectedBulkIds.length > 0;
 
   const handleAddTaskInColumn = async (event: React.FormEvent, sectionId: string | null) => {
     event.preventDefault();
@@ -504,6 +507,32 @@ export function ProjectBoardView({
             const sectionIndex = section ? sections.findIndex((s) => s.id === section.id) : -1;
             const isAddingHere = addingColumnKey === col.key;
 
+            const isCollapsed = Boolean(collapsedGroupsByScope[scopeKey]?.[col.key]);
+
+            if (isCollapsed) {
+              return (
+                <DroppableBoardColumn key={col.key} id={col.key} collapsed>
+                  <button
+                    type="button"
+                    aria-label={`Expand ${col.title}`}
+                    onClick={() => toggleGroupCollapsed(scopeKey, col.key)}
+                    className="flex flex-col items-center gap-3 py-2 text-content-secondary hover:text-content-main cursor-pointer"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                    <span className="font-mono text-xs font-semibold tabular-nums">
+                      {col.tasks.length}
+                    </span>
+                    <span
+                      className="text-xs font-semibold tracking-wide"
+                      style={{writingMode: 'vertical-rl'}}
+                    >
+                      {col.title}
+                    </span>
+                  </button>
+                </DroppableBoardColumn>
+              );
+            }
+
             return (
               <DroppableBoardColumn key={col.key} id={col.key}>
                 {/* Column Header */}
@@ -555,48 +584,68 @@ export function ProjectBoardView({
                       <Plus className="h-4 w-4" />
                     </IconButton>
 
-                    {section && (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <IconButton label={`Column menu for ${section.name}`} size="sm">
-                            <MoreHorizontal className="h-4 w-4" />
-                          </IconButton>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <IconButton label={`Column menu for ${col.title}`} size="sm">
+                          <MoreHorizontal className="h-4 w-4" />
+                        </IconButton>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => toggleGroupCollapsed(scopeKey, col.key)}>
+                          <ChevronLeft className="h-4 w-4 text-content-secondary" />
+                          Collapse Column
+                        </DropdownMenuItem>
+                        {col.tasks.length > 0 && (
                           <DropdownMenuItem
-                            onSelect={() => {
-                              setRenamingSectionId(section.id);
-                              setRenameSectionValue(section.name);
-                            }}
+                            onSelect={() =>
+                              selectAllInScope(
+                                col.tasks.map((t) => t.id),
+                                scopeKey,
+                              )
+                            }
                           >
-                            <Pencil className="h-4 w-4 text-content-secondary" />
-                            Rename Column
+                            <CheckSquare className="h-4 w-4 text-content-secondary" />
+                            Select All in Column
                           </DropdownMenuItem>
-                          <DropdownMenuItem
-                            disabled={sectionIndex <= 0}
-                            onSelect={() => void handleMoveColumn(sectionIndex, -1)}
-                          >
-                            <ArrowLeft className="h-4 w-4 text-content-secondary" />
-                            Move Left
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            disabled={sectionIndex === sections.length - 1}
-                            onSelect={() => void handleMoveColumn(sectionIndex, 1)}
-                          >
-                            <ArrowRight className="h-4 w-4 text-content-secondary" />
-                            Move Right
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            className="text-status-danger focus:text-status-danger"
-                            onSelect={() => setDeleteSectionTarget(section)}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                            Delete Section
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
+                        )}
+                        {section && (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onSelect={() => {
+                                setRenamingSectionId(section.id);
+                                setRenameSectionValue(section.name);
+                              }}
+                            >
+                              <Pencil className="h-4 w-4 text-content-secondary" />
+                              Rename Column
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              disabled={sectionIndex <= 0}
+                              onSelect={() => void handleMoveColumn(sectionIndex, -1)}
+                            >
+                              <ArrowLeft className="h-4 w-4 text-content-secondary" />
+                              Move Left
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              disabled={sectionIndex === sections.length - 1}
+                              onSelect={() => void handleMoveColumn(sectionIndex, 1)}
+                            >
+                              <ArrowRight className="h-4 w-4 text-content-secondary" />
+                              Move Right
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              className="text-status-danger focus:text-status-danger"
+                              onSelect={() => setDeleteSectionTarget(section)}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                              Delete Section
+                            </DropdownMenuItem>
+                          </>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
                 </div>
 
@@ -611,7 +660,12 @@ export function ProjectBoardView({
                         key={task.id}
                         task={task}
                         isSelected={isDetailsOpen && selectedTaskId === task.id}
+                        isBulkSelected={
+                          selectionScope === scopeKey && selectedBulkIds.includes(task.id)
+                        }
+                        hasAnyBulkSelected={hasAnyBulkSelected}
                         onSelect={handleSelectTask}
+                        onToggleBulkSelect={(t) => toggleTaskSelection(t.id, scopeKey)}
                         onToggleComplete={(t) => void handleToggleComplete(t)}
                         onPriorityChange={(t, p) => void handlePriorityChange(t, p)}
                         onToggleFavorite={(t) => void handleToggleFavorite(t)}
@@ -737,11 +791,11 @@ export function ProjectBoardView({
       </DndContext>
 
       <MoveToProjectDialog
-        task={moveTaskTarget}
-        open={Boolean(moveTaskTarget)}
+        task={moveTarget}
+        open={Boolean(moveTarget)}
         onOpenChange={(open) => {
           if (!open) {
-            setMoveTaskTarget(null);
+            setMoveTarget(null);
           }
         }}
       />
@@ -773,29 +827,21 @@ export function ProjectBoardView({
       />
 
       <ConfirmDialog
-        open={Boolean(deleteTaskTarget)}
+        open={Boolean(deleteTarget)}
         onOpenChange={(open) => {
           if (!open) {
-            setDeleteTaskTarget(null);
+            setDeleteTarget(null);
           }
         }}
         title="Move task to Trash?"
         description={
-          deleteTaskTarget
-            ? `"${deleteTaskTarget.title}" and any nested subtasks will be moved to Trash.`
+          deleteTarget
+            ? `"${deleteTarget.title}" and any nested subtasks will be moved to Trash.`
             : ''
         }
         confirmLabel="Move to Trash"
         variant="danger"
-        onConfirm={() => {
-          if (deleteTaskTarget) {
-            const target = deleteTaskTarget;
-            setDeleteTaskTarget(null);
-            void deleteTask(target.id).then(() =>
-              toast.success(`Moved "${target.title}" to Trash`),
-            );
-          }
-        }}
+        onConfirm={() => void confirmSoftDelete()}
       />
     </>
   );

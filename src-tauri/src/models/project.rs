@@ -49,6 +49,7 @@ pub struct Project {
     pub updated_at: String,
     pub completed_at: Option<String>,
     pub deleted_at: Option<String>,
+    pub last_accessed_at: Option<String>,
     pub task_count: i64,
     pub completed_task_count: i64,
 }

@@ -1,13 +1,17 @@
 import type {ReactNode} from 'react';
 import {
+  Calendar,
+  Check,
   CheckCircle2,
   Copy,
   Edit3,
   Eye,
+  Flag,
   FolderInput,
   MoreHorizontal,
   RotateCcw,
   Star,
+  Tag,
   Trash2,
 } from 'lucide-react';
 import {
@@ -15,6 +19,9 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import {
@@ -22,20 +29,34 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {IconButton} from '@/components/ui/icon-button';
-import type {Task} from '@/features/tasks/types/task';
+import {useLabelStore} from '@/features/labels/stores/labelStore';
+import type {Task, TaskPriority} from '@/features/tasks/types/task';
+import {
+  addDaysLocalYmd,
+  getLocalTodayYmd,
+  PRIORITY_META,
+} from '@/features/tasks/utils/taskValidation';
 
 export interface TaskMenuHandlers {
   onOpenDetails: (task: Task) => void;
   onEdit: (task: Task) => void;
   onToggleComplete: (task: Task) => void;
   onToggleFavorite: (task: Task) => void;
+  onChangePriority?: (task: Task, priority: TaskPriority) => void;
+  onChangeDueDate?: (task: Task, dueDate: string | null) => void;
+  onToggleLabel?: (task: Task, labelId: string) => void;
   onMoveTo?: (task: Task) => void;
   onDuplicate: (task: Task) => void;
   onDelete: (task: Task) => void;
 }
+
+const PRIORITIES: TaskPriority[] = [1, 2, 3, 4];
 
 export function TaskContextMenuWrapper({
   task,
@@ -46,12 +67,17 @@ export function TaskContextMenuWrapper({
   handlers: TaskMenuHandlers;
   children: ReactNode;
 }) {
+  const labels = useLabelStore((state) => state.labels);
   const isCompleted = task.status === 'completed';
+  const today = getLocalTodayYmd();
+  const tomorrow = addDaysLocalYmd(1);
+  const nextWeek = addDaysLocalYmd(7);
+  const attachedLabelIds = new Set((task.labels ?? []).map((l) => l.id));
 
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-      <ContextMenuContent className="w-48">
+      <ContextMenuContent className="w-52">
         <ContextMenuItem onSelect={() => handlers.onOpenDetails(task)}>
           <Eye className="h-4 w-4 text-content-secondary" />
           <span>Open Details</span>
@@ -60,12 +86,6 @@ export function TaskContextMenuWrapper({
           <Edit3 className="h-4 w-4 text-content-secondary" />
           <span>Edit Task</span>
         </ContextMenuItem>
-        {handlers.onMoveTo && (
-          <ContextMenuItem onSelect={() => handlers.onMoveTo?.(task)}>
-            <FolderInput className="h-4 w-4 text-content-secondary" />
-            <span>Move to...</span>
-          </ContextMenuItem>
-        )}
         <ContextMenuItem onSelect={() => handlers.onToggleComplete(task)}>
           {isCompleted ? (
             <>
@@ -79,6 +99,115 @@ export function TaskContextMenuWrapper({
             </>
           )}
         </ContextMenuItem>
+
+        <ContextMenuSeparator />
+
+        {handlers.onChangePriority && (
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>
+              <Flag className="h-4 w-4 text-content-secondary" />
+              <span>Priority</span>
+            </ContextMenuSubTrigger>
+            <ContextMenuSubContent className="w-40">
+              {PRIORITIES.map((p) => {
+                const meta = PRIORITY_META[p];
+                return (
+                  <ContextMenuItem
+                    key={p}
+                    onSelect={() => handlers.onChangePriority?.(task, p)}
+                    className="justify-between"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{backgroundColor: meta.colorHex}}
+                      />
+                      <span>
+                        {meta.shortLabel} · {meta.label}
+                      </span>
+                    </span>
+                    {task.priority === p && <Check className="h-3.5 w-3.5 text-accent-primary" />}
+                  </ContextMenuItem>
+                );
+              })}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        )}
+
+        {handlers.onChangeDueDate && (
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>
+              <Calendar className="h-4 w-4 text-content-secondary" />
+              <span>Due Date</span>
+            </ContextMenuSubTrigger>
+            <ContextMenuSubContent className="w-44">
+              <ContextMenuItem onSelect={() => handlers.onChangeDueDate?.(task, today)}>
+                <span>Today</span>
+                <span className="ml-auto font-mono text-xs text-content-muted">{today}</span>
+              </ContextMenuItem>
+              <ContextMenuItem onSelect={() => handlers.onChangeDueDate?.(task, tomorrow)}>
+                <span>Tomorrow</span>
+                <span className="ml-auto font-mono text-xs text-content-muted">{tomorrow}</span>
+              </ContextMenuItem>
+              <ContextMenuItem onSelect={() => handlers.onChangeDueDate?.(task, nextWeek)}>
+                <span>Next Week</span>
+                <span className="ml-auto font-mono text-xs text-content-muted">{nextWeek}</span>
+              </ContextMenuItem>
+              {task.dueDate && (
+                <>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem onSelect={() => handlers.onChangeDueDate?.(task, null)}>
+                    <span className="text-content-secondary">Clear Due Date</span>
+                  </ContextMenuItem>
+                </>
+              )}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        )}
+
+        {handlers.onToggleLabel && (
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>
+              <Tag className="h-4 w-4 text-content-secondary" />
+              <span>Assign Labels</span>
+            </ContextMenuSubTrigger>
+            <ContextMenuSubContent className="w-48 max-h-60 overflow-y-auto">
+              {labels.length === 0 ? (
+                <div className="px-2.5 py-2 text-xs text-content-muted">No labels created</div>
+              ) : (
+                labels.map((label) => {
+                  const active = attachedLabelIds.has(label.id);
+                  return (
+                    <ContextMenuItem
+                      key={label.id}
+                      onSelect={() => handlers.onToggleLabel?.(task, label.id)}
+                      className="justify-between"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{backgroundColor: label.color}}
+                        />
+                        <span className="truncate">{label.name}</span>
+                      </span>
+                      {active && <Check className="h-3.5 w-3.5 text-accent-primary shrink-0" />}
+                    </ContextMenuItem>
+                  );
+                })
+              )}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        )}
+
+        {handlers.onMoveTo && (
+          <ContextMenuItem onSelect={() => handlers.onMoveTo?.(task)}>
+            <FolderInput className="h-4 w-4 text-content-secondary" />
+            <span>Move to Project...</span>
+          </ContextMenuItem>
+        )}
+
+        <ContextMenuSeparator />
+
         <ContextMenuItem onSelect={() => handlers.onToggleFavorite(task)}>
           <Star className="h-4 w-4 text-status-warning" />
           <span>{task.isFavorite ? 'Remove Favorite' : 'Mark as Favorite'}</span>
@@ -101,7 +230,12 @@ export function TaskContextMenuWrapper({
 }
 
 export function TaskActionsDropdown({task, handlers}: {task: Task; handlers: TaskMenuHandlers}) {
+  const labels = useLabelStore((state) => state.labels);
   const isCompleted = task.status === 'completed';
+  const today = getLocalTodayYmd();
+  const tomorrow = addDaysLocalYmd(1);
+  const nextWeek = addDaysLocalYmd(7);
+  const attachedLabelIds = new Set((task.labels ?? []).map((l) => l.id));
 
   return (
     <DropdownMenu>
@@ -114,7 +248,7 @@ export function TaskActionsDropdown({task, handlers}: {task: Task; handlers: Tas
           <MoreHorizontal className="h-4 w-4" />
         </IconButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48" onClick={(e) => e.stopPropagation()}>
+      <DropdownMenuContent align="end" className="w-52" onClick={(e) => e.stopPropagation()}>
         <DropdownMenuItem onSelect={() => handlers.onOpenDetails(task)}>
           <Eye className="h-4 w-4 text-content-secondary" />
           <span>Open Details</span>
@@ -123,12 +257,6 @@ export function TaskActionsDropdown({task, handlers}: {task: Task; handlers: Tas
           <Edit3 className="h-4 w-4 text-content-secondary" />
           <span>Edit Task</span>
         </DropdownMenuItem>
-        {handlers.onMoveTo && (
-          <DropdownMenuItem onSelect={() => handlers.onMoveTo?.(task)}>
-            <FolderInput className="h-4 w-4 text-content-secondary" />
-            <span>Move to...</span>
-          </DropdownMenuItem>
-        )}
         <DropdownMenuItem onSelect={() => handlers.onToggleComplete(task)}>
           {isCompleted ? (
             <>
@@ -142,6 +270,115 @@ export function TaskActionsDropdown({task, handlers}: {task: Task; handlers: Tas
             </>
           )}
         </DropdownMenuItem>
+
+        <DropdownMenuSeparator />
+
+        {handlers.onChangePriority && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <Flag className="h-4 w-4 text-content-secondary" />
+              <span>Priority</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-40">
+              {PRIORITIES.map((p) => {
+                const meta = PRIORITY_META[p];
+                return (
+                  <DropdownMenuItem
+                    key={p}
+                    onSelect={() => handlers.onChangePriority?.(task, p)}
+                    className="justify-between"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{backgroundColor: meta.colorHex}}
+                      />
+                      <span>
+                        {meta.shortLabel} · {meta.label}
+                      </span>
+                    </span>
+                    {task.priority === p && <Check className="h-3.5 w-3.5 text-accent-primary" />}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        )}
+
+        {handlers.onChangeDueDate && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <Calendar className="h-4 w-4 text-content-secondary" />
+              <span>Due Date</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-44">
+              <DropdownMenuItem onSelect={() => handlers.onChangeDueDate?.(task, today)}>
+                <span>Today</span>
+                <span className="ml-auto font-mono text-xs text-content-muted">{today}</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => handlers.onChangeDueDate?.(task, tomorrow)}>
+                <span>Tomorrow</span>
+                <span className="ml-auto font-mono text-xs text-content-muted">{tomorrow}</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => handlers.onChangeDueDate?.(task, nextWeek)}>
+                <span>Next Week</span>
+                <span className="ml-auto font-mono text-xs text-content-muted">{nextWeek}</span>
+              </DropdownMenuItem>
+              {task.dueDate && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => handlers.onChangeDueDate?.(task, null)}>
+                    <span className="text-content-secondary">Clear Due Date</span>
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        )}
+
+        {handlers.onToggleLabel && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <Tag className="h-4 w-4 text-content-secondary" />
+              <span>Assign Labels</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-48 max-h-60 overflow-y-auto">
+              {labels.length === 0 ? (
+                <div className="px-2.5 py-2 text-xs text-content-muted">No labels created</div>
+              ) : (
+                labels.map((label) => {
+                  const active = attachedLabelIds.has(label.id);
+                  return (
+                    <DropdownMenuItem
+                      key={label.id}
+                      onSelect={() => handlers.onToggleLabel?.(task, label.id)}
+                      className="justify-between"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{backgroundColor: label.color}}
+                        />
+                        <span className="truncate">{label.name}</span>
+                      </span>
+                      {active && <Check className="h-3.5 w-3.5 text-accent-primary shrink-0" />}
+                    </DropdownMenuItem>
+                  );
+                })
+              )}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        )}
+
+        {handlers.onMoveTo && (
+          <DropdownMenuItem onSelect={() => handlers.onMoveTo?.(task)}>
+            <FolderInput className="h-4 w-4 text-content-secondary" />
+            <span>Move to Project...</span>
+          </DropdownMenuItem>
+        )}
+
+        <DropdownMenuSeparator />
+
         <DropdownMenuItem onSelect={() => handlers.onToggleFavorite(task)}>
           <Star className="h-4 w-4 text-status-warning" />
           <span>{task.isFavorite ? 'Remove Favorite' : 'Mark as Favorite'}</span>

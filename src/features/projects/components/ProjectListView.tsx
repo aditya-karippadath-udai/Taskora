@@ -42,13 +42,14 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {TaskItem} from '@/features/tasks/components/TaskItem';
 import {MoveToProjectDialog} from '@/features/tasks/components/MoveToProjectDialog';
-import type {TaskMenuHandlers} from '@/features/tasks/components/TaskMenu';
+import {useTaskActions} from '@/features/tasks/hooks/useTaskActions';
 import type {Project, Section} from '@/features/projects/types/project';
-import type {Task, TaskPriority} from '@/features/tasks/types/task';
+import type {Task} from '@/features/tasks/types/task';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
-import {useUIStore} from '@/stores/uiStore';
+import {useSelectionStore} from '@/stores/selectionStore';
+import {useViewPreferencesStore} from '@/stores/viewPreferencesStore';
 import {validateSectionName} from '@/features/projects/utils/projectMeta';
 import {cn} from '@/utils/cn';
 
@@ -103,10 +104,18 @@ export function ProjectListView({
   tasks: Task[];
   showCompleted: boolean;
 }) {
+  const scopeKey = `project:${project.id}`;
   const selectedTaskId = useDetailsPanelStore((state) => state.selectedTaskId);
   const isDetailsOpen = useDetailsPanelStore((state) => state.isOpen);
-  const openTaskPanel = useDetailsPanelStore((state) => state.openTaskPanel);
-  const openTaskEditor = useUIStore((state) => state.openTaskEditor);
+
+  const focusedTaskId = useSelectionStore((state) => state.focusedTaskId);
+  const selectedTaskIds = useSelectionStore((state) => state.selectedTaskIds);
+  const selectionScope = useSelectionStore((state) => state.selectionScope);
+  const toggleTaskSelection = useSelectionStore((state) => state.toggleTaskSelection);
+  const activeBulkIds = selectionScope === scopeKey ? selectedTaskIds : [];
+  const hasAnyBulkSelected = activeBulkIds.length > 0;
+
+  const prefs = useViewPreferencesStore((state) => state.getPreferences(scopeKey));
 
   const createSection = useProjectStore((state) => state.createSection);
   const updateSection = useProjectStore((state) => state.updateSection);
@@ -114,15 +123,21 @@ export function ProjectListView({
   const reorderSections = useProjectStore((state) => state.reorderSections);
 
   const createTask = useTaskStore((state) => state.createTask);
-  const updateTask = useTaskStore((state) => state.updateTask);
-  const completeTask = useTaskStore((state) => state.completeTask);
-  const reopenTask = useTaskStore((state) => state.reopenTask);
-  const duplicateTask = useTaskStore((state) => state.duplicateTask);
-  const deleteTask = useTaskStore((state) => state.deleteTask);
   const moveTaskToSection = useTaskStore((state) => state.moveTaskToSection);
   const reorderTasks = useTaskStore((state) => state.reorderTasks);
-  const loadSubtasks = useTaskStore((state) => state.loadSubtasks);
-  const loadTaskActivity = useTaskStore((state) => state.loadTaskActivity);
+
+  const {
+    deleteTarget: deleteTaskTarget,
+    setDeleteTarget: setDeleteTaskTarget,
+    moveTarget: moveTaskTarget,
+    setMoveTarget: setMoveTaskTarget,
+    handleSelectTask,
+    handleToggleComplete,
+    handlePriorityChange,
+    handleToggleFavorite,
+    confirmSoftDelete,
+    menuHandlers,
+  } = useTaskActions();
 
   const [addingSectionName, setAddingSectionName] = useState('');
   const [isAddingSection, setIsAddingSection] = useState(false);
@@ -136,8 +151,6 @@ export function ProjectListView({
   const [inlineTaskTitle, setInlineTaskTitle] = useState('');
 
   const [deleteSectionTarget, setDeleteSectionTarget] = useState<Section | null>(null);
-  const [deleteTaskTarget, setDeleteTaskTarget] = useState<Task | null>(null);
-  const [moveTaskTarget, setMoveTaskTarget] = useState<Task | null>(null);
   const [activeDragTaskId, setActiveDragTaskId] = useState<string | null>(null);
 
   const sensors = useSensors(
@@ -173,63 +186,6 @@ export function ProjectListView({
     () => tasks.find((t) => t.id === activeDragTaskId) ?? null,
     [tasks, activeDragTaskId],
   );
-
-  const handleSelectTask = (task: Task) => {
-    openTaskPanel(task);
-    void loadSubtasks(task.id);
-    void loadTaskActivity(task.id);
-  };
-
-  const handleToggleComplete = async (task: Task) => {
-    try {
-      if (task.status === 'completed') {
-        await reopenTask(task.id);
-        toast.success(`Reopened "${task.title}"`);
-      } else {
-        await completeTask(task.id);
-        toast.success(`Completed "${task.title}"`);
-      }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to update task.');
-    }
-  };
-
-  const handlePriorityChange = async (task: Task, priority: TaskPriority) => {
-    try {
-      await updateTask({id: task.id, priority});
-      toast.success(`Priority set to P${priority}`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to update priority.');
-    }
-  };
-
-  const handleToggleFavorite = async (task: Task) => {
-    try {
-      await updateTask({id: task.id, isFavorite: !task.isFavorite});
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to update favorite.');
-    }
-  };
-
-  const handleDuplicateTask = async (task: Task) => {
-    try {
-      const copy = await duplicateTask(task.id);
-      toast.success(`Duplicated "${task.title}"`);
-      openTaskPanel(copy);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to duplicate task.');
-    }
-  };
-
-  const menuHandlers: TaskMenuHandlers = {
-    onOpenDetails: handleSelectTask,
-    onEdit: (task) => openTaskEditor(task),
-    onMoveTo: (task) => setMoveTaskTarget(task),
-    onToggleComplete: (task) => void handleToggleComplete(task),
-    onToggleFavorite: (task) => void handleToggleFavorite(task),
-    onDuplicate: (task) => void handleDuplicateTask(task),
-    onDelete: (task) => setDeleteTaskTarget(task),
-  };
 
   const handleCreateSection = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -389,9 +345,17 @@ export function ProjectListView({
                     key={task.id}
                     task={task}
                     isSelected={isDetailsOpen && selectedTaskId === task.id}
+                    isFocused={focusedTaskId === task.id}
+                    isBulkSelected={activeBulkIds.includes(task.id)}
+                    hasAnyBulkSelected={hasAnyBulkSelected}
                     canDrag
                     showProjectContext={false}
+                    density={prefs.density}
+                    showDescriptions={prefs.showDescriptions}
+                    showLabels={prefs.showLabels}
+                    showDueTimes={prefs.showDueTimes}
                     onSelect={handleSelectTask}
+                    onToggleBulkSelect={(t) => toggleTaskSelection(t.id, scopeKey)}
                     onToggleComplete={(t) => void handleToggleComplete(t)}
                     onPriorityChange={(t, p) => void handlePriorityChange(t, p)}
                     onToggleFavorite={(t) => void handleToggleFavorite(t)}
@@ -578,9 +542,17 @@ export function ProjectListView({
                           key={task.id}
                           task={task}
                           isSelected={isDetailsOpen && selectedTaskId === task.id}
+                          isFocused={focusedTaskId === task.id}
+                          isBulkSelected={activeBulkIds.includes(task.id)}
+                          hasAnyBulkSelected={hasAnyBulkSelected}
                           canDrag
                           showProjectContext={false}
+                          density={prefs.density}
+                          showDescriptions={prefs.showDescriptions}
+                          showLabels={prefs.showLabels}
+                          showDueTimes={prefs.showDueTimes}
                           onSelect={handleSelectTask}
+                          onToggleBulkSelect={(t) => toggleTaskSelection(t.id, scopeKey)}
                           onToggleComplete={(t) => void handleToggleComplete(t)}
                           onPriorityChange={(t, p) => void handlePriorityChange(t, p)}
                           onToggleFavorite={(t) => void handleToggleFavorite(t)}
@@ -735,15 +707,7 @@ export function ProjectListView({
         }
         confirmLabel="Move to Trash"
         variant="danger"
-        onConfirm={() => {
-          if (deleteTaskTarget) {
-            const target = deleteTaskTarget;
-            setDeleteTaskTarget(null);
-            void deleteTask(target.id).then(() =>
-              toast.success(`Moved "${target.title}" to Trash`),
-            );
-          }
-        }}
+        onConfirm={() => void confirmSoftDelete()}
       />
     </div>
   );

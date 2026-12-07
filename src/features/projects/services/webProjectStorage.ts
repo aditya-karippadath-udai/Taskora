@@ -74,6 +74,7 @@ export const webProjectStorage = {
       updatedAt: now,
       completedAt: null,
       deletedAt: null,
+      lastAccessedAt: now,
       taskCount: 0,
       completedTaskCount: 0,
     };
@@ -113,6 +114,32 @@ export const webProjectStorage = {
       throw new Error('Project not found.');
     }
     return hydrateProject(found, readTasks());
+  },
+
+  getRecentProjects(limit: number = 6): Project[] {
+    const tasks = readTasks();
+    return readProjects()
+      .filter((p) => p.deletedAt === null && !p.isArchived)
+      .sort((a, b) => {
+        const aTime = a.lastAccessedAt ?? a.updatedAt;
+        const bTime = b.lastAccessedAt ?? b.updatedAt;
+        return bTime.localeCompare(aTime) || a.position - b.position;
+      })
+      .slice(0, Math.max(1, limit))
+      .map((p) => hydrateProject(p, tasks));
+  },
+
+  touchProjectAccess(projectId: string): void {
+    const projects = readProjects();
+    const idx = projects.findIndex((p) => p.id === projectId && p.deletedAt === null);
+    if (idx === -1) {
+      return;
+    }
+    projects[idx] = {
+      ...projects[idx],
+      lastAccessedAt: new Date().toISOString(),
+    };
+    writeProjects(projects);
   },
 
   updateProject(input: UpdateProjectInput): Project {
@@ -258,6 +285,7 @@ export const webProjectStorage = {
       updatedAt: now,
       completedAt: null,
       deletedAt: null,
+      lastAccessedAt: now,
       taskCount: 0,
       completedTaskCount: 0,
     };

@@ -1,16 +1,22 @@
 import type {
+  BulkUpdateTasksInput,
+  CompletedDateGroup,
   CreateSubtaskInput,
   CreateTaskInput,
   ReorderTasksInput,
   SearchTasksResponse,
   Task,
   TaskActivity,
+  TaskViewPageResult,
+  TaskViewQuery,
   TodayTasksResponse,
   UpdateSubtaskInput,
   UpdateTaskInput,
 } from '@/features/tasks/types/task';
 import {
+  getCompletedDateGroup,
   getLocalTodayYmd,
+  sortTasks,
   validateDateString,
   validateDuration,
   validatePriority,
@@ -754,5 +760,338 @@ export const webTaskStorage = {
 
   getTaskActivity(taskId: string): TaskActivity[] {
     return readActivities().filter((a) => a.taskId === taskId);
+  },
+
+  getTasksByDateRange(
+    startDate: string,
+    endDate: string,
+    includeCompleted: boolean = true,
+  ): Task[] {
+    const start = validateDateString(startDate, 'Start date');
+    const end = validateDateString(endDate, 'End date');
+    if (!start || !end || end < start) {
+      throw new Error('Invalid date range.');
+    }
+    const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
+    return tasks
+      .filter(
+        (t) =>
+          t.deletedAt === null &&
+          t.parentTaskId === null &&
+          t.dueDate !== null &&
+          t.dueDate >= start &&
+          t.dueDate <= end &&
+          (includeCompleted || t.status === 'todo'),
+      )
+      .sort(
+        (a, b) =>
+          (a.dueDate ?? '').localeCompare(b.dueDate ?? '') ||
+          (a.dueTime ?? '99:99').localeCompare(b.dueTime ?? '99:99') ||
+          a.priority - b.priority ||
+          a.position - b.position,
+      )
+      .map((t) => hydrateTask(tasks, t, links, labels));
+  },
+
+  getUpcomingTasks(todayOverride?: string, limit: number = 500, offset: number = 0): Task[] {
+    const todayYmd = todayOverride
+      ? (validateDateString(todayOverride, 'Date') ?? getLocalTodayYmd())
+      : getLocalTodayYmd();
+    const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
+    return tasks
+      .filter(
+        (t) =>
+          t.deletedAt === null &&
+          t.parentTaskId === null &&
+          t.status === 'todo' &&
+          t.dueDate !== null &&
+          t.dueDate >= todayYmd,
+      )
+      .sort(
+        (a, b) =>
+          (a.dueDate ?? '').localeCompare(b.dueDate ?? '') ||
+          (a.dueTime ?? '99:99').localeCompare(b.dueTime ?? '99:99') ||
+          a.priority - b.priority ||
+          a.position - b.position,
+      )
+      .slice(offset, offset + limit)
+      .map((t) => hydrateTask(tasks, t, links, labels));
+  },
+
+  getOverdueTasks(todayOverride?: string): Task[] {
+    const todayYmd = todayOverride
+      ? (validateDateString(todayOverride, 'Date') ?? getLocalTodayYmd())
+      : getLocalTodayYmd();
+    const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
+    return tasks
+      .filter(
+        (t) =>
+          t.deletedAt === null &&
+          t.parentTaskId === null &&
+          t.status === 'todo' &&
+          t.dueDate !== null &&
+          t.dueDate < todayYmd,
+      )
+      .sort(
+        (a, b) =>
+          (a.dueDate ?? '').localeCompare(b.dueDate ?? '') ||
+          a.priority - b.priority ||
+          a.position - b.position,
+      )
+      .map((t) => hydrateTask(tasks, t, links, labels));
+  },
+
+  getCompletedTasksByDate(
+    options: {
+      limit?: number;
+      offset?: number;
+      dateGroup?: CompletedDateGroup | 'all';
+      search?: string;
+      todayDate?: string;
+    } = {},
+  ): TaskViewPageResult {
+    const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
+    const searchTerm = options.search?.trim().toLowerCase() ?? '';
+    const refNow = options.todayDate ? new Date(`${options.todayDate}T12:00:00`) : new Date();
+
+    const filtered = tasks
+      .filter((t) => t.deletedAt === null && t.parentTaskId === null && t.status === 'completed')
+      .filter((t) => {
+        if (options.dateGroup && options.dateGroup !== 'all') {
+          if (getCompletedDateGroup(t.completedAt ?? t.updatedAt, refNow) !== options.dateGroup) {
+            return false;
+          }
+        }
+        if (searchTerm) {
+          const hay = `${t.title} ${t.description ?? ''}`.toLowerCase();
+          if (!hay.includes(searchTerm)) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort((a, b) => (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt));
+
+    const limit = Math.max(1, Math.min(options.limit ?? 100, 500));
+    const offset = Math.max(0, options.offset ?? 0);
+    const slice = filtered
+      .slice(offset, offset + limit)
+      .map((t) => hydrateTask(tasks, t, links, labels));
+
+    return {
+      items: slice,
+      totalCount: filtered.length,
+      hasMore: offset + slice.length < filtered.length,
+    };
+  },
+
+  getTaskViewData(query: TaskViewQuery = {}): TaskViewPageResult {
+    const tasks = readTasks();
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
+    const projects = readProjects();
+    const projectNamesById = Object.fromEntries(projects.map((p) => [p.id, p.name]));
+    const todayYmd = query.todayDate
+      ? (validateDateString(query.todayDate, 'Date') ?? getLocalTodayYmd())
+      : getLocalTodayYmd();
+    const searchTerm = query.search?.trim().toLowerCase() ?? '';
+
+    const labelTaskSet = query.labelId
+      ? new Set(links.filter((l) => l.labelId === query.labelId).map((l) => l.taskId))
+      : null;
+
+    let filtered = tasks
+      .filter((t) => t.deletedAt === null && t.parentTaskId === null)
+      .filter((t) => {
+        if (query.scope === 'inbox' && t.projectId !== null) return false;
+        if (query.scope === 'today' && !(t.dueDate !== null && t.dueDate <= todayYmd)) return false;
+        if (query.scope === 'upcoming' && !(t.dueDate !== null && t.dueDate >= todayYmd)) {
+          return false;
+        }
+        if (query.scope === 'anytime' && !(t.dueDate === null && t.status === 'todo')) return false;
+        if (query.scope === 'completed' && t.status !== 'completed') return false;
+        if (query.projectId && t.projectId !== query.projectId) return false;
+        if (labelTaskSet && !labelTaskSet.has(t.id)) return false;
+        if (query.status && t.status !== query.status) return false;
+        if (!query.status && query.includeCompleted === false && t.status !== 'todo') return false;
+        if (query.priority && t.priority !== query.priority) return false;
+        if (searchTerm) {
+          const hay = `${t.title} ${t.description ?? ''}`.toLowerCase();
+          if (!hay.includes(searchTerm)) return false;
+        }
+        return true;
+      })
+      .map((t) => hydrateTask(tasks, t, links, labels));
+
+    filtered = sortTasks(filtered, query.sortBy ?? 'manual', query.sortDirection ?? 'asc', {
+      projectNamesById,
+    });
+
+    const limit = Math.max(1, Math.min(query.limit ?? 200, 1000));
+    const offset = Math.max(0, query.offset ?? 0);
+    const items = filtered.slice(offset, offset + limit);
+
+    return {
+      items,
+      totalCount: filtered.length,
+      hasMore: offset + items.length < filtered.length,
+    };
+  },
+
+  bulkCompleteTasks(taskIds: string[], completed: boolean): Task[] {
+    if (taskIds.length === 0) {
+      return [];
+    }
+    const idSet = new Set(taskIds);
+    const now = new Date().toISOString();
+    const tasks = readTasks();
+    const nextTasks = tasks.map((t) => {
+      if (!idSet.has(t.id) || t.deletedAt !== null) {
+        return t;
+      }
+      addActivity(
+        t.id,
+        completed ? 'completed' : 'reopened',
+        completed ? `Completed "${t.title}"` : `Reopened "${t.title}"`,
+        now,
+      );
+      return {
+        ...t,
+        status: completed ? ('completed' as const) : ('todo' as const),
+        completedAt: completed ? now : null,
+        updatedAt: now,
+      };
+    });
+    writeTasks(nextTasks);
+
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
+    return taskIds
+      .map((id) => nextTasks.find((t) => t.id === id))
+      .filter((t): t is Task => Boolean(t))
+      .map((t) => hydrateTask(nextTasks, t, links, labels));
+  },
+
+  bulkUpdateTasks(input: BulkUpdateTasksInput): Task[] {
+    if (input.taskIds.length === 0) {
+      return [];
+    }
+    if (input.priority !== undefined) {
+      validatePriority(input.priority);
+    }
+    const validatedDueDate =
+      input.dueDate !== undefined ? validateDateString(input.dueDate, 'Due date') : undefined;
+    const normalizedProjectId =
+      input.projectId !== undefined ? input.projectId?.trim() || null : undefined;
+    const normalizedSectionId =
+      input.sectionId !== undefined ? input.sectionId?.trim() || null : undefined;
+
+    if (normalizedProjectId !== undefined) {
+      validateProjectAndSectionScope(normalizedProjectId, normalizedSectionId ?? null);
+    }
+
+    const idSet = new Set(input.taskIds);
+    const now = new Date().toISOString();
+    const tasks = readTasks();
+
+    const nextTasks = tasks.map((t) => {
+      if (!idSet.has(t.id) || t.deletedAt !== null) {
+        return t;
+      }
+      let projectId = t.projectId;
+      let sectionId = t.sectionId;
+      if (normalizedProjectId !== undefined) {
+        if (normalizedProjectId !== projectId && normalizedSectionId === undefined) {
+          sectionId = null;
+        }
+        projectId = normalizedProjectId;
+      }
+      if (normalizedSectionId !== undefined) {
+        sectionId = normalizedSectionId;
+      }
+      validateProjectAndSectionScope(projectId, sectionId);
+      addActivity(t.id, 'updated', 'Bulk updated task', now);
+
+      return {
+        ...t,
+        priority: input.priority ?? t.priority,
+        dueDate: validatedDueDate !== undefined ? validatedDueDate : t.dueDate,
+        projectId,
+        sectionId,
+        isArchived: input.isArchived ?? t.isArchived,
+        updatedAt: now,
+      };
+    });
+    writeTasks(nextTasks);
+
+    if (
+      (input.addLabelIds && input.addLabelIds.length > 0) ||
+      (input.removeLabelIds && input.removeLabelIds.length > 0)
+    ) {
+      const validLabelIds = new Set(readLabels().map((l) => l.id));
+      let links = readTaskLabelLinks();
+
+      if (input.removeLabelIds && input.removeLabelIds.length > 0) {
+        const removeSet = new Set(input.removeLabelIds);
+        links = links.filter((l) => !(idSet.has(l.taskId) && removeSet.has(l.labelId)));
+      }
+
+      if (input.addLabelIds && input.addLabelIds.length > 0) {
+        for (const taskId of input.taskIds) {
+          for (const rawLabelId of input.addLabelIds) {
+            const lid = rawLabelId.trim();
+            if (!lid || !validLabelIds.has(lid)) continue;
+            const exists = links.some((l) => l.taskId === taskId && l.labelId === lid);
+            if (!exists) {
+              links.push({taskId, labelId: lid, createdAt: now});
+            }
+          }
+        }
+      }
+      writeTaskLabelLinks(links);
+    }
+
+    const links = readTaskLabelLinks();
+    const labels = readLabels();
+    return input.taskIds
+      .map((id) => nextTasks.find((t) => t.id === id))
+      .filter((t): t is Task => Boolean(t))
+      .map((t) => hydrateTask(nextTasks, t, links, labels));
+  },
+
+  bulkDeleteTasks(taskIds: string[]): void {
+    if (taskIds.length === 0) {
+      return;
+    }
+    const tasks = readTasks();
+    const allIds = new Set<string>();
+    for (const id of taskIds) {
+      const target = tasks.find((t) => t.id === id);
+      if (target && target.deletedAt === null) {
+        allIds.add(id);
+        for (const childId of collectDescendantIds(tasks, id)) {
+          allIds.add(childId);
+        }
+      }
+    }
+    const now = new Date().toISOString();
+    const updated = tasks.map((t) =>
+      allIds.has(t.id) && t.deletedAt === null ? {...t, deletedAt: now, updatedAt: now} : t,
+    );
+    writeTasks(updated);
+    for (const id of taskIds) {
+      const target = tasks.find((t) => t.id === id);
+      if (target) {
+        addActivity(id, 'deleted', `Moved "${target.title}" to Trash`, now);
+      }
+    }
   },
 };

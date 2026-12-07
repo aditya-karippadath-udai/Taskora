@@ -16,6 +16,7 @@ export interface Project {
   updatedAt: string;
   completedAt: string | null;
   deletedAt: string | null;
+  lastAccessedAt?: string | null;
   taskCount: number;
   completedTaskCount: number;
 }

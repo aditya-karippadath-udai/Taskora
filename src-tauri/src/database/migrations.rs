@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use super::connection::DatabaseError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 
 pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
     conn.execute_batch(
@@ -248,6 +248,68 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
 
             INSERT OR IGNORE INTO _schema_migrations (version, name, applied_at)
             VALUES (3, 'phase_3_projects_sections_labels', datetime('now'));
+            ",
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 4 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "
+            ALTER TABLE projects ADD COLUMN last_accessed_at TEXT;
+
+            CREATE INDEX IF NOT EXISTS idx_tasks_updated_at ON tasks(updated_at);
+            CREATE INDEX IF NOT EXISTS idx_tasks_completed_at ON tasks(completed_at);
+            CREATE INDEX IF NOT EXISTS idx_tasks_due_date_status ON tasks(due_date, status, deleted_at);
+            CREATE INDEX IF NOT EXISTS idx_tasks_project_section ON tasks(project_id, section_id, deleted_at);
+            CREATE INDEX IF NOT EXISTS idx_projects_updated_at ON projects(updated_at);
+
+            CREATE TABLE IF NOT EXISTS recent_searches (
+                id TEXT PRIMARY KEY NOT NULL,
+                query TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                searched_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_recent_searches_searched_at
+                ON recent_searches(searched_at DESC);
+
+            CREATE TABLE IF NOT EXISTS view_preferences (
+                scope_key TEXT PRIMARY KEY NOT NULL,
+                view_mode TEXT NOT NULL DEFAULT 'list' CHECK (view_mode IN ('list', 'board', 'table')),
+                sort_by TEXT NOT NULL DEFAULT 'manual',
+                sort_direction TEXT NOT NULL DEFAULT 'asc' CHECK (sort_direction IN ('asc', 'desc')),
+                group_by TEXT NOT NULL DEFAULT 'none',
+                show_completed INTEGER NOT NULL DEFAULT 1 CHECK (show_completed IN (0, 1)),
+                show_descriptions INTEGER NOT NULL DEFAULT 1 CHECK (show_descriptions IN (0, 1)),
+                density TEXT NOT NULL DEFAULT 'comfortable' CHECK (density IN ('comfortable', 'compact')),
+                show_labels INTEGER NOT NULL DEFAULT 1 CHECK (show_labels IN (0, 1)),
+                show_due_times INTEGER NOT NULL DEFAULT 1 CHECK (show_due_times IN (0, 1)),
+                visible_columns_json TEXT NOT NULL DEFAULT '[\"task\",\"priority\",\"status\",\"dueDate\",\"project\",\"section\",\"labels\",\"createdAt\"]',
+                column_widths_json TEXT NOT NULL DEFAULT '{}',
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS saved_filters (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                description TEXT,
+                filter_json TEXT NOT NULL,
+                color TEXT NOT NULL DEFAULT '#3B82F6',
+                is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1)),
+                position INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_saved_filters_favorite
+                ON saved_filters(is_favorite, position);
+
+            INSERT OR REPLACE INTO _foundation_meta (key, value)
+            VALUES ('schema_version', '4');
+
+            INSERT OR IGNORE INTO _schema_migrations (version, name, applied_at)
+            VALUES (4, 'phase_4_navigation_views_preferences', datetime('now'));
             ",
         )?;
         tx.commit()?;

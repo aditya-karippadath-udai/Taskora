@@ -36,6 +36,8 @@ import {ProjectBoardView} from '@/features/projects/components/ProjectBoardView'
 import {ProjectTableView} from '@/features/projects/components/ProjectTableView';
 import {DeleteProjectDialog} from '@/features/projects/components/DeleteProjectDialog';
 import {SaveTemplateDialog} from '@/features/projects/components/SaveTemplateDialog';
+import {BulkActionToolbar} from '@/features/tasks/components/BulkActionToolbar';
+import {PageCustomizationPopover} from '@/features/tasks/components/PageCustomizationPopover';
 import type {
   DeleteProjectMode,
   Project,
@@ -45,6 +47,7 @@ import type {
 import {useProjectStore} from '@/features/projects/stores/projectStore';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useUIStore} from '@/stores/uiStore';
+import {useViewPreferencesStore} from '@/stores/viewPreferencesStore';
 import {cn} from '@/utils/cn';
 
 const VIEW_TABS: {id: ProjectViewType; label: string; icon: typeof LayoutList}[] = [
@@ -71,6 +74,7 @@ export function ProjectDetailPage() {
   const sectionsByProject = useProjectStore((state) => state.sectionsByProject);
   const statisticsByProject = useProjectStore((state) => state.statisticsByProject);
   const loadProjectDetails = useProjectStore((state) => state.loadProjectDetails);
+  const touchProjectAccess = useProjectStore((state) => state.touchProjectAccess);
   const updateProject = useProjectStore((state) => state.updateProject);
   const archiveProject = useProjectStore((state) => state.archiveProject);
   const restoreProject = useProjectStore((state) => state.restoreProject);
@@ -82,6 +86,7 @@ export function ProjectDetailPage() {
 
   const openQuickAdd = useUIStore((state) => state.openQuickAdd);
   const openAddProject = useUIStore((state) => state.openAddProject);
+  const loadPreferences = useViewPreferencesStore((state) => state.loadPreferences);
 
   const [loadedProject, setLoadedProject] = useState<Project | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -99,12 +104,17 @@ export function ProjectDetailPage() {
     setIsLoading(true);
     setLoadError(null);
 
-    void Promise.all([loadProjectDetails(projectId), loadProjectTasks(projectId)])
+    void Promise.all([
+      loadProjectDetails(projectId),
+      loadProjectTasks(projectId),
+      loadPreferences(`project:${projectId}`),
+    ])
       .then(([details]) => {
         if (!cancelled) {
           setLoadedProject(details.project);
           setIsLoading(false);
         }
+        void touchProjectAccess(projectId);
       })
       .catch((error) => {
         if (!cancelled) {
@@ -117,7 +127,7 @@ export function ProjectDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [projectId, loadProjectDetails, loadProjectTasks]);
+  }, [projectId, loadProjectDetails, loadProjectTasks, loadPreferences, touchProjectAccess]);
 
   const project = useMemo(() => {
     if (!projectId) {
@@ -453,25 +463,37 @@ export function ProjectDetailPage() {
           />
         </div>
 
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          onClick={() => setShowCompleted((prev) => !prev)}
-        >
-          {showCompleted ? (
-            <>
-              <EyeOff className="h-3.5 w-3.5" />
-              Hide Completed ({stats.completedTasks})
-            </>
-          ) : (
-            <>
-              <Eye className="h-3.5 w-3.5" />
-              Show Completed ({stats.completedTasks})
-            </>
-          )}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => setShowCompleted((prev) => !prev)}
+          >
+            {showCompleted ? (
+              <>
+                <EyeOff className="h-3.5 w-3.5" />
+                Hide Completed ({stats.completedTasks})
+              </>
+            ) : (
+              <>
+                <Eye className="h-3.5 w-3.5" />
+                Show Completed ({stats.completedTasks})
+              </>
+            )}
+          </Button>
+
+          <PageCustomizationPopover
+            scopeKey={`project:${project.id}`}
+            showCompletedToggle={false}
+          />
+        </div>
       </div>
+
+      <BulkActionToolbar
+        scopeKey={`project:${project.id}`}
+        allTaskIdsInScope={filteredTasks.map((t) => t.id)}
+      />
 
       {/* Active View */}
       {project.viewType === 'list' && (

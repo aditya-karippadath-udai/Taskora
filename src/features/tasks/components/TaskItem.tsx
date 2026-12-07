@@ -1,6 +1,6 @@
 import {useSortable} from '@dnd-kit/sortable';
 import {CSS} from '@dnd-kit/utilities';
-import {CalendarDays, Clock, GitBranch, GripVertical, Star} from 'lucide-react';
+import {CalendarDays, Check, Clock, GitBranch, GripVertical, Star} from 'lucide-react';
 import {cn} from '@/utils/cn';
 import {TaskCheckbox} from '@/features/tasks/components/TaskCheckbox';
 import {TaskPriorityIndicator} from '@/features/tasks/components/TaskPriority';
@@ -11,7 +11,7 @@ import {
 } from '@/features/tasks/components/TaskMenu';
 import {LabelBadge} from '@/features/labels/components/LabelBadge';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
-import type {Task, TaskPriority} from '@/features/tasks/types/task';
+import type {Task, TaskPriority, ViewDensity} from '@/features/tasks/types/task';
 import {
   formatDueDateLabel,
   formatDurationLabel,
@@ -22,10 +22,18 @@ import {
 export interface TaskItemProps {
   task: Task;
   isSelected: boolean;
+  isFocused?: boolean;
+  isBulkSelected?: boolean;
+  hasAnyBulkSelected?: boolean;
   canDrag?: boolean;
   showProjectContext?: boolean;
+  density?: ViewDensity;
+  showDescriptions?: boolean;
+  showLabels?: boolean;
+  showDueTimes?: boolean;
   highlightQuery?: string;
   onSelect: (task: Task) => void;
+  onToggleBulkSelect?: (task: Task) => void;
   onToggleComplete: (task: Task) => void;
   onPriorityChange: (task: Task, priority: TaskPriority) => void;
   onToggleFavorite: (task: Task) => void;
@@ -57,10 +65,18 @@ function renderHighlightedText(text: string, query?: string) {
 export function TaskItem({
   task,
   isSelected,
+  isFocused = false,
+  isBulkSelected = false,
+  hasAnyBulkSelected = false,
   canDrag = false,
   showProjectContext = true,
+  density = 'comfortable',
+  showDescriptions = true,
+  showLabels = true,
+  showDueTimes = true,
   highlightQuery,
   onSelect,
+  onToggleBulkSelect,
   onToggleComplete,
   onPriorityChange,
   onToggleFavorite,
@@ -82,12 +98,13 @@ export function TaskItem({
     transition,
   };
 
+  const isCompact = density === 'compact';
   const isCompleted = task.status === 'completed';
   const overdue = isTaskOverdue(task);
   const dueToday = isTaskDueToday(task);
-  const dueLabel = formatDueDateLabel(task.dueDate, task.dueTime);
+  const dueLabel = formatDueDateLabel(task.dueDate, showDueTimes ? task.dueTime : null);
   const durationLabel = formatDurationLabel(task.estimatedDuration);
-  const labels = task.labels ?? [];
+  const labels = showLabels ? (task.labels ?? []) : [];
 
   const hasMetaRow =
     Boolean(dueLabel) ||
@@ -102,12 +119,18 @@ export function TaskItem({
         ref={setNodeRef}
         style={style}
         onClick={() => onSelect(task)}
+        data-task-id={task.id}
         className={cn(
-          'group flex items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors duration-150 cursor-pointer',
+          'group flex items-start gap-2.5 rounded-lg border transition-colors duration-150 cursor-pointer',
+          isCompact ? 'px-2.5 py-1.5' : 'px-3 py-2.5',
           isDragging && 'opacity-60 shadow-(--shadow-elevated) z-10',
-          isSelected
-            ? 'border-accent-primary/50 bg-surface-active'
-            : 'border-border-subtle bg-surface-card hover:border-border-default hover:bg-surface-hover/70',
+          isBulkSelected
+            ? 'border-accent-primary/60 bg-accent-primary-subtle/30'
+            : isSelected
+              ? 'border-accent-primary/50 bg-surface-active'
+              : isFocused
+                ? 'border-accent-primary/40 bg-surface-card ring-1 ring-accent-primary/35'
+                : 'border-border-subtle bg-surface-card hover:border-border-default hover:bg-surface-hover/70',
         )}
       >
         {/* Drag Handle */}
@@ -121,6 +144,30 @@ export function TaskItem({
             {...listeners}
           >
             <GripVertical className="h-4 w-4" />
+          </button>
+        )}
+
+        {/* Multi-select checkbox */}
+        {onToggleBulkSelect && (
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={isBulkSelected}
+            aria-label={`Select "${task.title}"`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleBulkSelect(task);
+            }}
+            className={cn(
+              'mt-1 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-xs border transition-all cursor-pointer',
+              isBulkSelected
+                ? 'border-accent-primary bg-accent-primary text-white opacity-100'
+                : hasAnyBulkSelected
+                  ? 'border-border-strong bg-surface-primary opacity-100 hover:border-accent-primary'
+                  : 'border-border-strong bg-surface-primary opacity-0 group-hover:opacity-100 hover:border-accent-primary',
+            )}
+          >
+            {isBulkSelected && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
           </button>
         )}
 
@@ -147,14 +194,19 @@ export function TaskItem({
             </p>
           </div>
 
-          {task.description && (
+          {showDescriptions && task.description && !isCompact && (
             <p className="mt-0.5 line-clamp-1 text-xs text-content-secondary">
               {renderHighlightedText(task.description, highlightQuery)}
             </p>
           )}
 
           {hasMetaRow && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-xs text-content-muted">
+            <div
+              className={cn(
+                'flex flex-wrap items-center gap-2.5 text-xs text-content-muted',
+                isCompact ? 'mt-0.5' : 'mt-1.5',
+              )}
+            >
               {dueLabel && (
                 <span
                   className={cn(

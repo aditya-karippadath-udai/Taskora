@@ -1,5 +1,5 @@
-import {useState} from 'react';
-import {AlertCircle, CalendarCheck2, CalendarDays, CheckCircle2, Plus} from 'lucide-react';
+import {useEffect, useMemo, useState} from 'react';
+import {AlertCircle, CalendarCheck2, CalendarDays, CheckCircle2, Clock, Plus} from 'lucide-react';
 import {toast} from 'sonner';
 import {PageHeader} from '@/components/common/page-header';
 import {EmptyState} from '@/components/common/empty-state';
@@ -8,26 +8,77 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {LoadingIndicator} from '@/components/ui/loading-indicator';
 import {TaskList} from '@/features/tasks/components/TaskList';
+import {TaskBoardView} from '@/features/tasks/components/TaskBoardView';
+import {TaskTableView} from '@/features/tasks/components/TaskTableView';
+import {TaskViewToolbar} from '@/features/tasks/components/TaskViewToolbar';
+import {BulkActionToolbar} from '@/features/tasks/components/BulkActionToolbar';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useUIStore} from '@/stores/uiStore';
-import {getLocalTodayYmd} from '@/features/tasks/utils/taskValidation';
+import {useViewPreferencesStore} from '@/stores/viewPreferencesStore';
+import {createDefaultViewPreferences} from '@/features/workspace/services/webWorkspaceStorage';
+import {
+  addDaysLocalYmd,
+  filterTasksByPriority,
+  getLocalTodayYmd,
+} from '@/features/tasks/utils/taskValidation';
+import type {BoardGroupMode, PriorityFilter} from '@/features/tasks/types/task';
 import {formatWorkspaceDate} from '@/utils/date';
+
+const SCOPE_KEY = 'today';
 
 export function TodayPage() {
   const [inlineTitle, setInlineTitle] = useState('');
   const [isCreating, setIsCreating] = useState(false);
-  const [showCompletedToday, setShowCompletedToday] = useState(true);
+  const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('all');
+  const [boardGroupMode, setBoardGroupMode] = useState<BoardGroupMode>('priority');
 
   const todayTasks = useTaskStore((state) => state.todayTasks);
   const isLoading = useTaskStore((state) => state.isLoading);
   const hasLoaded = useTaskStore((state) => state.hasLoaded);
   const error = useTaskStore((state) => state.error);
   const createTask = useTaskStore((state) => state.createTask);
-  const updateTask = useTaskStore((state) => state.updateTask);
+  const bulkUpdateTasks = useTaskStore((state) => state.bulkUpdateTasks);
   const refreshAllViews = useTaskStore((state) => state.refreshAllViews);
 
   const openTaskEditor = useUIStore((state) => state.openTaskEditor);
+  const prefs = useViewPreferencesStore(
+    (state) => state.prefsByScope[SCOPE_KEY] ?? createDefaultViewPreferences(SCOPE_KEY),
+  );
+  const loadPreferences = useViewPreferencesStore((state) => state.loadPreferences);
+
+  useEffect(() => {
+    void loadPreferences(SCOPE_KEY);
+  }, [loadPreferences]);
+
   const todayYmd = getLocalTodayYmd();
+  const tomorrowYmd = addDaysLocalYmd(1);
+
+  const overdueFiltered = useMemo(
+    () => filterTasksByPriority(todayTasks.overdue, priorityFilter),
+    [todayTasks.overdue, priorityFilter],
+  );
+  const dueTodayFiltered = useMemo(
+    () => filterTasksByPriority(todayTasks.dueToday, priorityFilter),
+    [todayTasks.dueToday, priorityFilter],
+  );
+  const completedTodayFiltered = useMemo(
+    () => filterTasksByPriority(todayTasks.completedToday, priorityFilter),
+    [todayTasks.completedToday, priorityFilter],
+  );
+
+  const allDayTasks = useMemo(() => dueTodayFiltered.filter((t) => !t.dueTime), [dueTodayFiltered]);
+  const scheduledTimedTasks = useMemo(
+    () =>
+      dueTodayFiltered
+        .filter((t) => Boolean(t.dueTime))
+        .sort((a, b) => (a.dueTime ?? '').localeCompare(b.dueTime ?? '')),
+    [dueTodayFiltered],
+  );
+
+  const combinedScopeTasks = useMemo(() => {
+    const list = [...overdueFiltered, ...dueTodayFiltered];
+    return prefs.showCompleted ? [...list, ...completedTodayFiltered] : list;
+  }, [overdueFiltered, dueTodayFiltered, completedTodayFiltered, prefs.showCompleted]);
 
   const handleCreateTodayTask = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -47,25 +98,28 @@ export function TodayPage() {
     }
   };
 
-  const handleRescheduleAllOverdueToToday = async () => {
+  const handleRescheduleAllOverdue = async (targetYmd: string, label: string) => {
+    if (todayTasks.overdue.length === 0) return;
     try {
-      await Promise.all(
-        todayTasks.overdue.map((task) => updateTask({id: task.id, dueDate: todayYmd})),
-      );
-      toast.success('Rescheduled overdue tasks to Today');
+      await bulkUpdateTasks({
+        taskIds: todayTasks.overdue.map((t) => t.id),
+        dueDate: targetYmd,
+      });
+      toast.success(`Rescheduled ${todayTasks.overdue.length} overdue tasks to ${label}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to reschedule tasks.');
     }
   };
 
   const totalPending = todayTasks.overdue.length + todayTasks.dueToday.length;
+  const totalDailyWithCompleted = todayTasks.dueToday.length + todayTasks.completedToday.length;
 
   return (
     <div className="space-y-6 pb-8">
       <PageHeader
         title="Today"
         description={`Daily focus agenda for ${formatWorkspaceDate()}.`}
-        meta={`${todayTasks.dueToday.length} due today · ${todayTasks.overdue.length} overdue · ${todayTasks.completedToday.length} completed today`}
+        meta={`${todayTasks.completedToday.length}/${totalDailyWithCompleted} completed today · ${todayTasks.overdue.length} overdue`}
         actions={
           <Button variant="primary" size="sm" onClick={() => openTaskEditor(null, todayYmd)}>
             <Plus className="h-4 w-4" />
@@ -87,6 +141,21 @@ export function TodayPage() {
         </Button>
       </form>
 
+      <TaskViewToolbar
+        scopeKey={SCOPE_KEY}
+        taskIds={combinedScopeTasks.map((t) => t.id)}
+        showGroupSelector={false}
+        priorityFilter={priorityFilter}
+        onPriorityFilterChange={setPriorityFilter}
+        boardGroupMode={boardGroupMode}
+        onBoardGroupModeChange={setBoardGroupMode}
+      />
+
+      <BulkActionToolbar
+        scopeKey={SCOPE_KEY}
+        allTaskIdsInScope={combinedScopeTasks.map((t) => t.id)}
+      />
+
       {error && (
         <div className="flex items-center justify-between rounded-lg border border-status-danger/30 bg-status-danger-subtle px-4 py-3 text-sm text-status-danger">
           <span>{error}</span>
@@ -100,78 +169,162 @@ export function TodayPage() {
         <div className="py-10 flex justify-center">
           <LoadingIndicator label="Loading Today's schedule..." />
         </div>
+      ) : prefs.viewMode === 'board' ? (
+        <TaskBoardView
+          tasks={combinedScopeTasks}
+          scopeKey={SCOPE_KEY}
+          boardGroupMode={boardGroupMode}
+          density={prefs.density}
+          showDescriptions={prefs.showDescriptions}
+          showLabels={prefs.showLabels}
+          showDueTimes={prefs.showDueTimes}
+          defaultDueDate={todayYmd}
+        />
+      ) : prefs.viewMode === 'table' ? (
+        <TaskTableView
+          tasks={combinedScopeTasks}
+          scopeKey={SCOPE_KEY}
+          density={prefs.density}
+          showDueTimes={prefs.showDueTimes}
+          onInlineCreate={async (title) => {
+            await createTask({title, dueDate: todayYmd});
+            toast.success(`Scheduled "${title}" for Today`);
+          }}
+        />
       ) : (
         <div className="space-y-8">
           {/* Overdue Section */}
-          {todayTasks.overdue.length > 0 && (
+          {overdueFiltered.length > 0 && (
             <section className="space-y-3">
               <SectionHeader
-                title={`Overdue (${todayTasks.overdue.length})`}
+                title={`Overdue (${overdueFiltered.length})`}
                 subtitle="Incomplete tasks scheduled before today"
                 action={
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void handleRescheduleAllOverdueToToday()}
-                  >
-                    <CalendarCheck2 className="h-3.5 w-3.5" />
-                    Reschedule all to Today
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleRescheduleAllOverdue(todayYmd, 'Today')}
+                    >
+                      <CalendarCheck2 className="h-3.5 w-3.5" />
+                      Reschedule to Today
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void handleRescheduleAllOverdue(tomorrowYmd, 'Tomorrow')}
+                    >
+                      Move to Tomorrow
+                    </Button>
+                  </div>
                 }
               />
               <div className="rounded-xl border border-status-danger/30 bg-status-danger-subtle/30 p-3">
                 <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-status-danger">
                   <AlertCircle className="h-3.5 w-3.5" />
-                  <span>Action needed on past-due tasks</span>
+                  <span>Past-due tasks ready for rescheduling</span>
                 </div>
-                <TaskList tasks={todayTasks.overdue} enableReorder={false} />
+                <TaskList
+                  tasks={overdueFiltered}
+                  scopeKey={SCOPE_KEY}
+                  sortBy={prefs.sortBy}
+                  sortDirection={prefs.sortDirection}
+                  enableReorder={false}
+                  density={prefs.density}
+                  showDescriptions={prefs.showDescriptions}
+                  showLabels={prefs.showLabels}
+                  showDueTimes={prefs.showDueTimes}
+                />
               </div>
             </section>
           )}
 
-          {/* Due Today Section */}
-          <section className="space-y-3">
-            <SectionHeader
-              title={`Due Today (${todayTasks.dueToday.length})`}
-              subtitle="Tasks scheduled for today's local calendar date"
+          {dueTodayFiltered.length === 0 && totalPending === 0 ? (
+            <EmptyState
+              icon={CalendarDays}
+              title="Nothing scheduled for today"
+              description="Schedule tasks with today's date or add a new task above to plan your day."
+              actionLabel="Schedule a Task"
+              onAction={() => openTaskEditor(null, todayYmd)}
             />
-            {todayTasks.dueToday.length === 0 && totalPending === 0 ? (
-              <EmptyState
-                icon={CalendarDays}
-                title="Nothing scheduled for today"
-                description="Schedule tasks with today's date or add a new task above to plan your day."
-                actionLabel="Schedule a Task"
-                onAction={() => openTaskEditor(null, todayYmd)}
-              />
-            ) : todayTasks.dueToday.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border-default bg-surface-card px-4 py-6 text-center text-sm text-content-secondary">
-                No remaining tasks due today. Review your overdue items above to catch up.
-              </div>
-            ) : (
-              <TaskList tasks={todayTasks.dueToday} enableReorder />
-            )}
-          </section>
+          ) : (
+            <>
+              {/* All-day tasks */}
+              <section className="space-y-3">
+                <SectionHeader
+                  title={`All-Day Tasks (${allDayTasks.length})`}
+                  subtitle="Tasks due today without a specific time"
+                />
+                {allDayTasks.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border-default bg-surface-card px-4 py-5 text-center text-xs text-content-muted">
+                    No un-timed tasks due today.
+                  </div>
+                ) : (
+                  <TaskList
+                    tasks={allDayTasks}
+                    scopeKey={SCOPE_KEY}
+                    sortBy={prefs.sortBy}
+                    sortDirection={prefs.sortDirection}
+                    enableReorder
+                    density={prefs.density}
+                    showDescriptions={prefs.showDescriptions}
+                    showLabels={prefs.showLabels}
+                    showDueTimes={prefs.showDueTimes}
+                  />
+                )}
+              </section>
+
+              {/* Scheduled timed tasks */}
+              {scheduledTimedTasks.length > 0 && (
+                <section className="space-y-3">
+                  <SectionHeader
+                    title={`Scheduled Tasks (${scheduledTimedTasks.length})`}
+                    subtitle="Time-anchored tasks ordered chronologically"
+                  />
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs text-content-muted px-1">
+                      <Clock className="h-3.5 w-3.5" />
+                      <span>Timed schedule</span>
+                    </div>
+                    <TaskList
+                      tasks={scheduledTimedTasks}
+                      scopeKey={SCOPE_KEY}
+                      sortBy="due_date"
+                      sortDirection="asc"
+                      enableReorder={false}
+                      density={prefs.density}
+                      showDescriptions={prefs.showDescriptions}
+                      showLabels={prefs.showLabels}
+                      showDueTimes={prefs.showDueTimes}
+                    />
+                  </div>
+                </section>
+              )}
+            </>
+          )}
 
           {/* Completed Today Section */}
-          {todayTasks.completedToday.length > 0 && (
+          {prefs.showCompleted && completedTodayFiltered.length > 0 && (
             <section className="space-y-3">
               <SectionHeader
-                title={`Completed Today (${todayTasks.completedToday.length})`}
-                subtitle="Tasks finished or scheduled for today that are now complete"
+                title={`Completed Today (${completedTodayFiltered.length})`}
+                subtitle="Tasks completed today"
                 action={
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setShowCompletedToday((prev) => !prev)}
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5 text-accent-secondary" />
-                    {showCompletedToday ? 'Hide' : 'Show'}
-                  </Button>
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-accent-secondary">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Done
+                  </span>
                 }
               />
-              {showCompletedToday && (
-                <TaskList tasks={todayTasks.completedToday} enableReorder={false} />
-              )}
+              <TaskList
+                tasks={completedTodayFiltered}
+                scopeKey={SCOPE_KEY}
+                enableReorder={false}
+                density={prefs.density}
+                showDescriptions={prefs.showDescriptions}
+                showLabels={prefs.showLabels}
+                showDueTimes={prefs.showDueTimes}
+              />
             </section>
           )}
         </div>

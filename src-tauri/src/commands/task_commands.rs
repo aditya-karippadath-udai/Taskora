@@ -2,8 +2,9 @@ use tauri::State;
 
 use crate::database::DatabaseState;
 use crate::models::{
-    CreateSubtaskInput, CreateTaskInput, ReorderTasksInput, SearchTasksResponse, Task,
-    TaskActivity, TodayTasksResponse, UpdateSubtaskInput, UpdateTaskInput,
+    BulkUpdateTasksInput, CreateSubtaskInput, CreateTaskInput, ReorderTasksInput,
+    SearchTasksResponse, Task, TaskActivity, TaskViewPageResult, TaskViewQuery, TodayTasksResponse,
+    UpdateSubtaskInput, UpdateTaskInput,
 };
 use crate::services::task_service;
 
@@ -155,4 +156,87 @@ pub fn get_task_activity(
     task_id: String,
 ) -> Result<Vec<TaskActivity>, String> {
     task_service::get_task_activity(&db, &task_id).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn get_tasks_by_date_range(
+    db: State<'_, DatabaseState>,
+    start_date: String,
+    end_date: String,
+    include_completed: Option<bool>,
+) -> Result<Vec<Task>, String> {
+    task_service::get_tasks_by_date_range(&db, &start_date, &end_date, include_completed)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn get_upcoming_tasks(
+    db: State<'_, DatabaseState>,
+    today_date: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<Vec<Task>, String> {
+    task_service::get_upcoming_tasks(&db, today_date.as_deref(), limit, offset)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn get_overdue_tasks(
+    db: State<'_, DatabaseState>,
+    today_date: Option<String>,
+) -> Result<Vec<Task>, String> {
+    task_service::get_overdue_tasks(&db, today_date.as_deref()).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn get_completed_tasks_by_date(
+    db: State<'_, DatabaseState>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+    date_group: Option<String>,
+    search: Option<String>,
+    today_date: Option<String>,
+) -> Result<TaskViewPageResult, String> {
+    task_service::get_completed_tasks_by_date(
+        &db,
+        limit,
+        offset,
+        date_group.as_deref(),
+        search.as_deref(),
+        today_date.as_deref(),
+    )
+    .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn get_task_view_data(
+    db: State<'_, DatabaseState>,
+    query: TaskViewQuery,
+) -> Result<TaskViewPageResult, String> {
+    task_service::get_task_view_data(&db, query).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn bulk_complete_tasks(
+    db: State<'_, DatabaseState>,
+    task_ids: Vec<String>,
+    completed: bool,
+) -> Result<Vec<Task>, String> {
+    task_service::bulk_complete_tasks(&db, task_ids, completed).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn bulk_update_tasks(
+    db: State<'_, DatabaseState>,
+    input: BulkUpdateTasksInput,
+) -> Result<Vec<Task>, String> {
+    task_service::bulk_update_tasks(&db, input).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn bulk_delete_tasks(
+    db: State<'_, DatabaseState>,
+    task_ids: Vec<String>,
+) -> Result<(), String> {
+    task_service::bulk_delete_tasks(&db, task_ids).map_err(|err| err.to_string())
 }

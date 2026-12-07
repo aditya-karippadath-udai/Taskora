@@ -50,6 +50,21 @@ export const projectService = {
     return invoke<Project>('get_project', {id});
   },
 
+  async getRecentProjects(limit: number = 6): Promise<Project[]> {
+    if (!isTauriRuntime()) {
+      return webProjectStorage.getRecentProjects(limit);
+    }
+    return invoke<Project[]>('get_recent_projects', {limit});
+  },
+
+  async touchProjectAccess(projectId: string): Promise<void> {
+    if (!isTauriRuntime()) {
+      webProjectStorage.touchProjectAccess(projectId);
+      return;
+    }
+    return invoke<void>('touch_project_access', {projectId});
+  },
+
   async updateProject(input: UpdateProjectInput): Promise<Project> {
     if (!isTauriRuntime()) {
       return webProjectStorage.updateProject(input);

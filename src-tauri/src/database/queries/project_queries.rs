@@ -16,6 +16,7 @@ const PROJECT_SELECT_COLUMNS: &str = "
     p.updated_at,
     p.completed_at,
     p.deleted_at,
+    p.last_accessed_at,
     (
         SELECT COUNT(*)
         FROM tasks t
@@ -52,8 +53,9 @@ fn map_project_row(row: &Row<'_>) -> rusqlite::Result<Project> {
         updated_at: row.get(10)?,
         completed_at: row.get(11)?,
         deleted_at: row.get(12)?,
-        task_count: row.get(13)?,
-        completed_task_count: row.get(14)?,
+        last_accessed_at: row.get(13)?,
+        task_count: row.get(14)?,
+        completed_task_count: row.get(15)?,
     })
 }
 
@@ -92,11 +94,11 @@ pub fn insert_project(conn: &Connection, project: &Project) -> rusqlite::Result<
         INSERT INTO projects (
             id, name, description, icon, color,
             is_favorite, is_archived, view_type, position,
-            created_at, updated_at, completed_at, deleted_at
+            created_at, updated_at, completed_at, deleted_at, last_accessed_at
         ) VALUES (
             ?1, ?2, ?3, ?4, ?5,
             ?6, ?7, ?8, ?9,
-            ?10, ?11, ?12, ?13
+            ?10, ?11, ?12, ?13, ?14
         )
         ",
         params![
@@ -113,6 +115,7 @@ pub fn insert_project(conn: &Connection, project: &Project) -> rusqlite::Result<
             project.updated_at,
             project.completed_at,
             project.deleted_at,
+            project.last_accessed_at,
         ],
     )?;
     Ok(())
@@ -157,6 +160,31 @@ pub fn select_archived_projects(conn: &Connection) -> rusqlite::Result<Vec<Proje
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], map_project_row)?;
     rows.collect()
+}
+
+pub fn select_recent_projects(conn: &Connection, limit: i64) -> rusqlite::Result<Vec<Project>> {
+    let sql = format!(
+        "SELECT {PROJECT_SELECT_COLUMNS}
+         FROM projects p
+         WHERE p.deleted_at IS NULL AND p.is_archived = 0
+         ORDER BY COALESCE(p.last_accessed_at, p.updated_at) DESC, p.position ASC
+         LIMIT ?1"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![limit], map_project_row)?;
+    rows.collect()
+}
+
+pub fn touch_project_access(
+    conn: &Connection,
+    project_id: &str,
+    accessed_at: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE projects SET last_accessed_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+        params![project_id, accessed_at],
+    )?;
+    Ok(())
 }
 
 pub fn update_project_record(conn: &Connection, project: &Project) -> rusqlite::Result<()> {

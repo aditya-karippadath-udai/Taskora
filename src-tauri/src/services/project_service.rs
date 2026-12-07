@@ -142,9 +142,10 @@ pub fn create_project(
             view_type,
             position,
             created_at: now.clone(),
-            updated_at: now,
+            updated_at: now.clone(),
             completed_at: None,
             deleted_at: None,
+            last_accessed_at: Some(now),
             task_count: 0,
             completed_task_count: 0,
         };
@@ -167,6 +168,24 @@ pub fn get_favorite_projects(db: &DatabaseState) -> Result<Vec<Project>, Project
 
 pub fn get_archived_projects(db: &DatabaseState) -> Result<Vec<Project>, ProjectServiceError> {
     db.with_connection(|conn| Ok(project_queries::select_archived_projects(conn)?))
+}
+
+pub fn get_recent_projects(
+    db: &DatabaseState,
+    limit: Option<i64>,
+) -> Result<Vec<Project>, ProjectServiceError> {
+    let clamped = limit.unwrap_or(6).clamp(1, 24);
+    db.with_connection(|conn| Ok(project_queries::select_recent_projects(conn, clamped)?))
+}
+
+pub fn touch_project_access(db: &DatabaseState, project_id: &str) -> Result<(), ProjectServiceError> {
+    let now = utc_now_iso();
+    db.with_connection(|conn| {
+        let tx = conn.transaction()?;
+        project_queries::touch_project_access(&tx, project_id, &now)?;
+        tx.commit()?;
+        Ok(())
+    })
 }
 
 pub fn get_project(db: &DatabaseState, id: &str) -> Result<Project, ProjectServiceError> {
@@ -347,6 +366,7 @@ pub fn duplicate_project(db: &DatabaseState, id: &str) -> Result<Project, Projec
             updated_at: now.clone(),
             completed_at: None,
             deleted_at: None,
+            last_accessed_at: Some(now.clone()),
             task_count: 0,
             completed_task_count: 0,
         };
@@ -599,6 +619,7 @@ pub fn create_project_from_template(
             updated_at: now.clone(),
             completed_at: None,
             deleted_at: None,
+            last_accessed_at: Some(now.clone()),
             task_count: 0,
             completed_task_count: 0,
         };

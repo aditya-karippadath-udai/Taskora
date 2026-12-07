@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {Layers, Plus} from 'lucide-react';
 import {toast} from 'sonner';
 import {PageHeader} from '@/components/common/page-header';
@@ -8,42 +8,71 @@ import {Input} from '@/components/ui/input';
 import {SearchInput} from '@/components/ui/search-input';
 import {LoadingIndicator} from '@/components/ui/loading-indicator';
 import {TaskList} from '@/features/tasks/components/TaskList';
-import {TaskOrganizationBar} from '@/features/tasks/components/TaskOrganizationBar';
+import {TaskBoardView} from '@/features/tasks/components/TaskBoardView';
+import {TaskTableView} from '@/features/tasks/components/TaskTableView';
+import {TaskViewToolbar} from '@/features/tasks/components/TaskViewToolbar';
+import {BulkActionToolbar} from '@/features/tasks/components/BulkActionToolbar';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
+import {useProjectStore} from '@/features/projects/stores/projectStore';
+import {useLabelStore} from '@/features/labels/stores/labelStore';
 import {useUIStore} from '@/stores/uiStore';
+import {useViewPreferencesStore} from '@/stores/viewPreferencesStore';
+import {createDefaultViewPreferences} from '@/features/workspace/services/webWorkspaceStorage';
+import {filterTasksByPriority} from '@/features/tasks/utils/taskValidation';
+import type {BoardGroupMode, PriorityFilter} from '@/features/tasks/types/task';
+
+const SCOPE_KEY = 'anytime';
 
 export function AnytimePage() {
   const [inlineTitle, setInlineTitle] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+  const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('all');
+  const [projectFilter, setProjectFilter] = useState<string>('all');
+  const [labelFilter, setLabelFilter] = useState<string>('all');
+  const [boardGroupMode, setBoardGroupMode] = useState<BoardGroupMode>('priority');
 
   const anytimeTasks = useTaskStore((state) => state.anytimeTasks);
   const isLoading = useTaskStore((state) => state.isLoading);
   const hasLoaded = useTaskStore((state) => state.hasLoaded);
   const createTask = useTaskStore((state) => state.createTask);
 
-  const sortBy = useTaskStore((state) => state.sortBy);
-  const sortDirection = useTaskStore((state) => state.sortDirection);
-  const groupBy = useTaskStore((state) => state.groupBy);
-  const priorityFilter = useTaskStore((state) => state.priorityFilter);
-  const setSortBy = useTaskStore((state) => state.setSortBy);
-  const setSortDirection = useTaskStore((state) => state.setSortDirection);
-  const setGroupBy = useTaskStore((state) => state.setGroupBy);
-  const setPriorityFilter = useTaskStore((state) => state.setPriorityFilter);
-
+  const projects = useProjectStore((state) => state.projects);
+  const labels = useLabelStore((state) => state.labels);
   const openTaskEditor = useUIStore((state) => state.openTaskEditor);
 
+  const prefs = useViewPreferencesStore(
+    (state) => state.prefsByScope[SCOPE_KEY] ?? createDefaultViewPreferences(SCOPE_KEY),
+  );
+  const loadPreferences = useViewPreferencesStore((state) => state.loadPreferences);
+
+  useEffect(() => {
+    void loadPreferences(SCOPE_KEY);
+  }, [loadPreferences]);
+
   const filteredTasks = useMemo(() => {
+    let list = filterTasksByPriority(anytimeTasks, priorityFilter);
+
+    if (projectFilter === '__inbox__') {
+      list = list.filter((t) => !t.projectId);
+    } else if (projectFilter !== 'all') {
+      list = list.filter((t) => t.projectId === projectFilter);
+    }
+
+    if (labelFilter !== 'all') {
+      list = list.filter((t) => t.labels.some((l) => l.id === labelFilter));
+    }
+
     const trimmed = searchQuery.trim().toLowerCase();
     if (!trimmed) {
-      return anytimeTasks;
+      return list;
     }
-    return anytimeTasks.filter(
+    return list.filter(
       (task) =>
         task.title.toLowerCase().includes(trimmed) ||
         (task.description ?? '').toLowerCase().includes(trimmed),
     );
-  }, [anytimeTasks, searchQuery]);
+  }, [anytimeTasks, priorityFilter, projectFilter, labelFilter, searchQuery]);
 
   const handleInlineCreate = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -53,7 +82,11 @@ export function AnytimePage() {
     }
     setIsCreating(true);
     try {
-      await createTask({title: trimmed, dueDate: null});
+      await createTask({
+        title: trimmed,
+        dueDate: null,
+        projectId: projectFilter !== 'all' && projectFilter !== '__inbox__' ? projectFilter : null,
+      });
       setInlineTitle('');
       toast.success(`Added "${trimmed}" to Anytime`);
     } catch (err) {
@@ -101,47 +134,105 @@ export function AnytimePage() {
         </div>
       </div>
 
-      <TaskOrganizationBar
-        sortBy={sortBy}
-        sortDirection={sortDirection}
-        groupBy={groupBy}
+      <TaskViewToolbar
+        scopeKey={SCOPE_KEY}
+        taskIds={filteredTasks.map((t) => t.id)}
+        showCompletedToggle={false}
         priorityFilter={priorityFilter}
-        onSortByChange={setSortBy}
-        onSortDirectionToggle={() => setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc')}
-        onGroupByChange={setGroupBy}
         onPriorityFilterChange={setPriorityFilter}
+        projectFilter={projectFilter}
+        onProjectFilterChange={setProjectFilter}
+        projects={projects}
+        labelFilter={labelFilter}
+        onLabelFilterChange={setLabelFilter}
+        labels={labels}
+        boardGroupMode={boardGroupMode}
+        onBoardGroupModeChange={setBoardGroupMode}
       />
+
+      <BulkActionToolbar scopeKey={SCOPE_KEY} allTaskIdsInScope={filteredTasks.map((t) => t.id)} />
 
       {!hasLoaded && isLoading ? (
         <div className="py-10 flex justify-center">
           <LoadingIndicator label="Loading Anytime tasks..." />
         </div>
-      ) : filteredTasks.length === 0 ? (
+      ) : filteredTasks.length === 0 && prefs.viewMode === 'list' ? (
         <EmptyState
           icon={Layers}
-          title={searchQuery.trim() ? 'No matching unscheduled tasks' : 'No unscheduled tasks'}
+          title={
+            searchQuery.trim() ||
+            priorityFilter !== 'all' ||
+            projectFilter !== 'all' ||
+            labelFilter !== 'all'
+              ? 'No matching unscheduled tasks'
+              : 'No unscheduled tasks'
+          }
           description={
-            searchQuery.trim()
-              ? 'Try another search query or reset filters.'
+            searchQuery.trim() ||
+            priorityFilter !== 'all' ||
+            projectFilter !== 'all' ||
+            labelFilter !== 'all'
+              ? 'Try clearing one or more active filters to view all unscheduled work.'
               : 'Tasks without a due date appear here automatically so you can pick them up anytime.'
           }
-          actionLabel={searchQuery.trim() ? 'Clear Search' : 'Create Task'}
+          actionLabel={
+            searchQuery.trim() ||
+            priorityFilter !== 'all' ||
+            projectFilter !== 'all' ||
+            labelFilter !== 'all'
+              ? 'Reset Filters'
+              : 'Create Task'
+          }
           onAction={() => {
-            if (searchQuery.trim()) {
+            if (
+              searchQuery.trim() ||
+              priorityFilter !== 'all' ||
+              projectFilter !== 'all' ||
+              labelFilter !== 'all'
+            ) {
               setSearchQuery('');
+              setPriorityFilter('all');
+              setProjectFilter('all');
+              setLabelFilter('all');
             } else {
               openTaskEditor(null, null);
             }
           }}
         />
+      ) : prefs.viewMode === 'board' ? (
+        <TaskBoardView
+          tasks={filteredTasks}
+          scopeKey={SCOPE_KEY}
+          boardGroupMode={boardGroupMode}
+          density={prefs.density}
+          showDescriptions={prefs.showDescriptions}
+          showLabels={prefs.showLabels}
+          showDueTimes={prefs.showDueTimes}
+        />
+      ) : prefs.viewMode === 'table' ? (
+        <TaskTableView
+          tasks={filteredTasks}
+          scopeKey={SCOPE_KEY}
+          density={prefs.density}
+          showDueTimes={prefs.showDueTimes}
+          onInlineCreate={async (title) => {
+            await createTask({title, dueDate: null});
+            toast.success(`Added "${title}" to Anytime`);
+          }}
+        />
       ) : (
         <TaskList
           tasks={filteredTasks}
-          sortBy={sortBy}
-          sortDirection={sortDirection}
-          groupBy={groupBy}
+          scopeKey={SCOPE_KEY}
+          sortBy={prefs.sortBy}
+          sortDirection={prefs.sortDirection}
+          groupBy={prefs.groupBy}
           priorityFilter={priorityFilter}
-          enableReorder={!searchQuery.trim()}
+          enableReorder={!searchQuery.trim() && projectFilter === 'all' && labelFilter === 'all'}
+          density={prefs.density}
+          showDescriptions={prefs.showDescriptions}
+          showLabels={prefs.showLabels}
+          showDueTimes={prefs.showDueTimes}
           highlightQuery={searchQuery}
         />
       )}

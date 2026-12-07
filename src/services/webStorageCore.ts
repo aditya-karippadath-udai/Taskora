@@ -1,6 +1,12 @@
 import type {Label} from '@/features/labels/types/label';
 import type {Project, ProjectTemplate, Section} from '@/features/projects/types/project';
-import type {Task, TaskActivity} from '@/features/tasks/types/task';
+import type {
+  RecentSearchItem,
+  SavedFilter,
+  Task,
+  TaskActivity,
+  ViewPreferences,
+} from '@/features/tasks/types/task';
 
 export const STORAGE_KEYS = {
   TASKS: 'taskora-web-tasks-v1',
@@ -10,6 +16,9 @@ export const STORAGE_KEYS = {
   LABELS: 'taskora-web-labels-v1',
   TASK_LABELS: 'taskora-web-task-labels-v1',
   TEMPLATES: 'taskora-web-templates-v1',
+  RECENT_SEARCHES: 'taskora-web-recent-searches-v1',
+  VIEW_PREFERENCES: 'taskora-web-view-preferences-v1',
+  SAVED_FILTERS: 'taskora-web-saved-filters-v1',
 } as const;
 
 export interface TaskLabelLink {
@@ -199,6 +208,49 @@ export function readTemplates(): ProjectTemplate[] {
 
 export function writeTemplates(templates: ProjectTemplate[]): void {
   writeArray(STORAGE_KEYS.TEMPLATES, templates);
+}
+
+export function readRecentSearches(): RecentSearchItem[] {
+  return readArray<RecentSearchItem>(STORAGE_KEYS.RECENT_SEARCHES);
+}
+
+export function writeRecentSearches(items: RecentSearchItem[]): void {
+  writeArray(STORAGE_KEYS.RECENT_SEARCHES, items);
+}
+
+export function readSavedFilters(): SavedFilter[] {
+  return readArray<SavedFilter>(STORAGE_KEYS.SAVED_FILTERS);
+}
+
+export function writeSavedFilters(filters: SavedFilter[]): void {
+  writeArray(STORAGE_KEYS.SAVED_FILTERS, filters);
+}
+
+export function readViewPreferencesMap(): Record<string, ViewPreferences> {
+  const storage = getLocalStorage();
+  if (!storage) {
+    return {};
+  }
+  try {
+    const raw = storage.getItem(STORAGE_KEYS.VIEW_PREFERENCES);
+    if (!raw) {
+      return {};
+    }
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, ViewPreferences>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function writeViewPreferencesMap(map: Record<string, ViewPreferences>): void {
+  const storage = getLocalStorage();
+  if (!storage) {
+    return;
+  }
+  storage.setItem(STORAGE_KEYS.VIEW_PREFERENCES, JSON.stringify(map));
 }
 
 export function hydrateLabel(label: Label, tasks: Task[], links: TaskLabelLink[]): Label {

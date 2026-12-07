@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {CheckCircle2, RotateCcw, Trash2} from 'lucide-react';
 import {toast} from 'sonner';
 import {PageHeader} from '@/components/common/page-header';
@@ -25,8 +25,11 @@ const GROUP_META: {key: CompletedDateGroup; label: string}[] = [
   {key: 'today', label: 'Today'},
   {key: 'yesterday', label: 'Yesterday'},
   {key: 'previous_7_days', label: 'Previous 7 Days'},
+  {key: 'previous_30_days', label: 'Previous 30 Days'},
   {key: 'older', label: 'Older'},
 ];
+
+const PAGE_SIZE = 50;
 
 export function CompletedPage() {
   const [activeTab, setActiveTab] = useState<'completed' | 'trash'>('completed');
@@ -34,41 +37,77 @@ export function CompletedPage() {
   const [dateFilter, setDateFilter] = useState<'all' | CompletedDateGroup>('all');
   const [permDeleteTarget, setPermDeleteTarget] = useState<Task | null>(null);
 
+  const [pagedCompleted, setPagedCompleted] = useState<Task[]>([]);
+  const [totalCompletedCount, setTotalCompletedCount] = useState<number>(0);
+  const [hasMoreCompleted, setHasMoreCompleted] = useState(false);
+  const [isLoadingPage, setIsLoadingPage] = useState(false);
+
   const completedTasks = useTaskStore((state) => state.completedTasks);
   const deletedTasks = useTaskStore((state) => state.deletedTasks);
   const reopenTask = useTaskStore((state) => state.reopenTask);
   const deleteTask = useTaskStore((state) => state.deleteTask);
   const restoreTask = useTaskStore((state) => state.restoreTask);
   const permanentlyDeleteTask = useTaskStore((state) => state.permanentlyDeleteTask);
+  const loadCompletedTasksPage = useTaskStore((state) => state.loadCompletedTasksPage);
 
   const openTaskPanel = useDetailsPanelStore((state) => state.openTaskPanel);
   const loadSubtasks = useTaskStore((state) => state.loadSubtasks);
   const loadTaskActivity = useTaskStore((state) => state.loadTaskActivity);
 
-  const filteredCompleted = useMemo(() => {
-    const trimmed = searchQuery.trim().toLowerCase();
-    return completedTasks.filter((task) => {
-      if (dateFilter !== 'all' && getCompletedDateGroup(task.completedAt) !== dateFilter) {
-        return false;
-      }
-      if (!trimmed) {
-        return true;
-      }
-      return (
-        task.title.toLowerCase().includes(trimmed) ||
-        (task.description ?? '').toLowerCase().includes(trimmed)
-      );
-    });
-  }, [completedTasks, dateFilter, searchQuery]);
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoadingPage(true);
+    void loadCompletedTasksPage({
+      limit: PAGE_SIZE,
+      offset: 0,
+      dateGroup: dateFilter,
+      search: searchQuery.trim() || undefined,
+    })
+      .then((res) => {
+        if (!cancelled) {
+          setPagedCompleted(res.items);
+          setTotalCompletedCount(res.totalCount);
+          setHasMoreCompleted(res.hasMore);
+          setIsLoadingPage(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setIsLoadingPage(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dateFilter, searchQuery, completedTasks, loadCompletedTasksPage]);
+
+  const handleLoadMore = async () => {
+    if (isLoadingPage || !hasMoreCompleted) return;
+    setIsLoadingPage(true);
+    try {
+      const res = await loadCompletedTasksPage({
+        limit: PAGE_SIZE,
+        offset: pagedCompleted.length,
+        dateGroup: dateFilter,
+        search: searchQuery.trim() || undefined,
+      });
+      setPagedCompleted((prev) => {
+        const seen = new Set(prev.map((t) => t.id));
+        return [...prev, ...res.items.filter((t) => !seen.has(t.id))];
+      });
+      setTotalCompletedCount(res.totalCount);
+      setHasMoreCompleted(res.hasMore);
+    } finally {
+      setIsLoadingPage(false);
+    }
+  };
 
   const groupedCompleted = useMemo(() => {
     return GROUP_META.map((group) => ({
       ...group,
-      tasks: filteredCompleted.filter(
-        (task) => getCompletedDateGroup(task.completedAt) === group.key,
-      ),
+      tasks: pagedCompleted.filter((task) => getCompletedDateGroup(task.completedAt) === group.key),
     })).filter((group) => group.tasks.length > 0);
-  }, [filteredCompleted]);
+  }, [pagedCompleted]);
 
   const filteredDeleted = useMemo(() => {
     const trimmed = searchQuery.trim().toLowerCase();
@@ -158,7 +197,7 @@ export function CompletedPage() {
                 value={dateFilter}
                 onValueChange={(val) => setDateFilter(val as 'all' | CompletedDateGroup)}
               >
-                <SelectTrigger className="h-9 w-40 text-xs">
+                <SelectTrigger className="h-9 w-44 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -166,6 +205,7 @@ export function CompletedPage() {
                   <SelectItem value="today">Today</SelectItem>
                   <SelectItem value="yesterday">Yesterday</SelectItem>
                   <SelectItem value="previous_7_days">Previous 7 Days</SelectItem>
+                  <SelectItem value="previous_30_days">Previous 30 Days</SelectItem>
                   <SelectItem value="older">Older</SelectItem>
                 </SelectContent>
               </Select>
@@ -182,68 +222,85 @@ export function CompletedPage() {
               description="Completed tasks and their timestamps will appear here grouped by completion date."
             />
           ) : (
-            groupedCompleted.map((group) => (
-              <section key={group.key} className="space-y-2">
-                <div className="flex items-center justify-between px-1">
-                  <h2 className="text-xs font-semibold text-content-secondary">{group.label}</h2>
-                  <span className="font-mono text-xs text-content-muted tabular-nums">
-                    {group.tasks.length}
-                  </span>
-                </div>
+            <>
+              {groupedCompleted.map((group) => (
+                <section key={group.key} className="space-y-2">
+                  <div className="flex items-center justify-between px-1">
+                    <h2 className="text-xs font-semibold text-content-secondary">{group.label}</h2>
+                    <span className="font-mono text-xs text-content-muted tabular-nums">
+                      {group.tasks.length}
+                    </span>
+                  </div>
 
-                <div className="divide-y divide-border-subtle rounded-lg border border-border-default bg-surface-card">
-                  {group.tasks.map((task) => (
-                    <div
-                      key={task.id}
-                      onClick={() => {
-                        openTaskPanel(task);
-                        void loadSubtasks(task.id);
-                        void loadTaskActivity(task.id);
-                      }}
-                      className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-surface-hover/60 transition-colors cursor-pointer"
-                    >
-                      <div className="flex min-w-0 items-start gap-3">
-                        <div className="mt-0.5">
-                          <TaskCheckbox
-                            checked
-                            priority={task.priority}
-                            onToggle={() => void handleReopen(task)}
-                            label={`Reopen ${task.title}`}
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-content-muted line-through break-words">
-                            {task.title}
-                          </p>
-                          <p className="mt-0.5 font-mono text-xs text-content-muted tabular-nums">
-                            Completed {formatTimestamp(task.completedAt)}
-                          </p>
-                        </div>
-                      </div>
-
+                  <div className="divide-y divide-border-subtle rounded-lg border border-border-default bg-surface-card">
+                    {group.tasks.map((task) => (
                       <div
-                        className="flex shrink-0 items-center gap-1.5"
-                        onClick={(e) => e.stopPropagation()}
+                        key={task.id}
+                        onClick={() => {
+                          openTaskPanel(task);
+                          void loadSubtasks(task.id);
+                          void loadTaskActivity(task.id);
+                        }}
+                        className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-surface-hover/60 transition-colors cursor-pointer"
                       >
-                        <TaskPriorityIndicator priority={task.priority} compact />
-                        <Button size="sm" variant="ghost" onClick={() => void handleReopen(task)}>
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          Reopen
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-status-danger hover:text-status-danger"
-                          onClick={() => void handleSoftDelete(task)}
+                        <div className="flex min-w-0 items-start gap-3">
+                          <div className="mt-0.5">
+                            <TaskCheckbox
+                              checked
+                              priority={task.priority}
+                              onToggle={() => void handleReopen(task)}
+                              label={`Reopen ${task.title}`}
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-content-muted line-through break-words">
+                              {task.title}
+                            </p>
+                            <p className="mt-0.5 font-mono text-xs text-content-muted tabular-nums">
+                              Completed {formatTimestamp(task.completedAt)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div
+                          className="flex shrink-0 items-center gap-1.5"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                          <TaskPriorityIndicator priority={task.priority} compact />
+                          <Button size="sm" variant="ghost" onClick={() => void handleReopen(task)}>
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            Reopen
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-status-danger hover:text-status-danger"
+                            onClick={() => void handleSoftDelete(task)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
+                </section>
+              ))}
+
+              {hasMoreCompleted && (
+                <div className="flex justify-center pt-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={isLoadingPage}
+                    onClick={() => void handleLoadMore()}
+                    className="font-mono text-xs tabular-nums"
+                  >
+                    Load more ({Math.max(0, totalCompletedCount - pagedCompleted.length)} remaining)
+                  </Button>
                 </div>
-              </section>
-            ))
+              )}
+            </>
           )}
         </TabsContent>
 

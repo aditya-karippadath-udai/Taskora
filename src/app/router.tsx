@@ -101,6 +101,19 @@ function NavigationSync() {
       return;
     }
 
+    if (location.pathname.startsWith('/filters/')) {
+      setNavigationState('filters', 'Custom Filter', [
+        {label: 'Filters', path: '/filters'},
+        {label: 'Custom View'},
+      ]);
+      return;
+    }
+
+    if (location.pathname.startsWith('/labels/')) {
+      setNavigationState('labels', 'Label', [{label: 'Labels', path: '/labels'}, {label: 'Tasks'}]);
+      return;
+    }
+
     const meta = ROUTE_META_MAP[location.pathname] ?? ROUTE_META_MAP['/'];
     setNavigationState(meta.id, meta.title, meta.breadcrumbs);
   }, [location.pathname, projects, archivedProjects, setNavigationState]);
@@ -123,8 +136,10 @@ export function AppRouter() {
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
           <Route path="/labels" element={<LabelsPage />} />
+          <Route path="/labels/:labelId" element={<LabelsPage />} />
           <Route path="/favorites" element={<FavoritesPage />} />
           <Route path="/filters" element={<FiltersPage />} />
+          <Route path="/filters/:filterId" element={<FiltersPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

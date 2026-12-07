@@ -1,7 +1,7 @@
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, types::ToSql, Connection, OptionalExtension, Row};
 
 use crate::database::queries::label_queries;
-use crate::models::{Task, TaskActivity, TaskStatus};
+use crate::models::{Task, TaskActivity, TaskStatus, TaskViewPageResult, TaskViewQuery};
 
 const TASK_SELECT_COLUMNS: &str = "
     t.id,
@@ -581,4 +581,287 @@ pub fn select_task_activity(conn: &Connection, task_id: &str) -> rusqlite::Resul
         })
     })?;
     rows.collect()
+}
+
+pub fn select_tasks_by_date_range(
+    conn: &Connection,
+    start_date: &str,
+    end_date: &str,
+    include_completed: bool,
+) -> rusqlite::Result<Vec<Task>> {
+    let status_clause = if include_completed {
+        ""
+    } else {
+        "AND t.status = 'todo'"
+    };
+    let sql = format!(
+        "SELECT {TASK_SELECT_COLUMNS}
+         FROM tasks t
+         WHERE t.deleted_at IS NULL
+           AND t.parent_task_id IS NULL
+           AND t.due_date IS NOT NULL
+           AND t.due_date >= ?1
+           AND t.due_date <= ?2
+           {status_clause}
+         ORDER BY t.due_date ASC, COALESCE(t.due_time, '99:99') ASC, t.priority ASC, t.position ASC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![start_date, end_date], map_task_row)?;
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
+}
+
+pub fn select_upcoming_tasks(
+    conn: &Connection,
+    today_local: &str,
+    limit: i64,
+    offset: i64,
+) -> rusqlite::Result<Vec<Task>> {
+    let sql = format!(
+        "SELECT {TASK_SELECT_COLUMNS}
+         FROM tasks t
+         WHERE t.deleted_at IS NULL
+           AND t.parent_task_id IS NULL
+           AND t.status = 'todo'
+           AND t.due_date IS NOT NULL
+           AND t.due_date >= ?1
+         ORDER BY t.due_date ASC, COALESCE(t.due_time, '99:99') ASC, t.priority ASC, t.position ASC
+         LIMIT ?2 OFFSET ?3"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![today_local, limit, offset], map_task_row)?;
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
+}
+
+pub fn select_favorite_tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
+    let sql = format!(
+        "SELECT {TASK_SELECT_COLUMNS}
+         FROM tasks t
+         WHERE t.deleted_at IS NULL
+           AND t.parent_task_id IS NULL
+           AND t.is_favorite = 1
+         ORDER BY
+           CASE WHEN t.status = 'todo' THEN 0 ELSE 1 END ASC,
+           t.priority ASC,
+           t.position ASC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], map_task_row)?;
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    attach_labels(conn, collected?)
+}
+
+pub fn select_completed_tasks_paginated(
+    conn: &Connection,
+    limit: i64,
+    offset: i64,
+    search: Option<&str>,
+    start_date_local: Option<&str>,
+    end_date_local: Option<&str>,
+) -> rusqlite::Result<TaskViewPageResult> {
+    let mut conditions = vec![
+        "t.deleted_at IS NULL".to_string(),
+        "t.parent_task_id IS NULL".to_string(),
+        "t.status = 'completed'".to_string(),
+    ];
+    let mut bind_values: Vec<Box<dyn ToSql>> = Vec::new();
+
+    if let Some(pattern) = search.map(str::trim).filter(|s| !s.is_empty()) {
+        let idx = bind_values.len() + 1;
+        conditions.push(format!(
+            "(LOWER(t.title) LIKE LOWER(?{idx}) OR LOWER(COALESCE(t.description, '')) LIKE LOWER(?{idx}))"
+        ));
+        bind_values.push(Box::new(format!("%{pattern}%")));
+    }
+
+    if let Some(start_date) = start_date_local {
+        let idx = bind_values.len() + 1;
+        conditions.push(format!(
+            "date(COALESCE(t.completed_at, t.updated_at), 'localtime') >= ?{idx}"
+        ));
+        bind_values.push(Box::new(start_date.to_string()));
+    }
+
+    if let Some(end_date) = end_date_local {
+        let idx = bind_values.len() + 1;
+        conditions.push(format!(
+            "date(COALESCE(t.completed_at, t.updated_at), 'localtime') <= ?{idx}"
+        ));
+        bind_values.push(Box::new(end_date.to_string()));
+    }
+
+    let where_clause = conditions.join(" AND ");
+    let count_sql = format!("SELECT COUNT(*) FROM tasks t WHERE {where_clause}");
+    let count_refs: Vec<&dyn ToSql> = bind_values.iter().map(|b| b.as_ref()).collect();
+    let total_count: i64 = conn.query_row(&count_sql, count_refs.as_slice(), |row| row.get(0))?;
+
+    let limit_idx = bind_values.len() + 1;
+    let offset_idx = bind_values.len() + 2;
+    bind_values.push(Box::new(limit));
+    bind_values.push(Box::new(offset));
+
+    let data_sql = format!(
+        "SELECT {TASK_SELECT_COLUMNS}
+         FROM tasks t
+         WHERE {where_clause}
+         ORDER BY COALESCE(t.completed_at, t.updated_at) DESC
+         LIMIT ?{limit_idx} OFFSET ?{offset_idx}"
+    );
+    let data_refs: Vec<&dyn ToSql> = bind_values.iter().map(|b| b.as_ref()).collect();
+    let mut stmt = conn.prepare(&data_sql)?;
+    let rows = stmt.query_map(data_refs.as_slice(), map_task_row)?;
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    let items = attach_labels(conn, collected?)?;
+    let has_more = offset + (items.len() as i64) < total_count;
+
+    Ok(TaskViewPageResult {
+        items,
+        total_count,
+        has_more,
+    })
+}
+
+pub fn select_task_view_data(
+    conn: &Connection,
+    query: &TaskViewQuery,
+    today_local: &str,
+) -> rusqlite::Result<TaskViewPageResult> {
+    let mut conditions = vec![
+        "t.deleted_at IS NULL".to_string(),
+        "t.parent_task_id IS NULL".to_string(),
+    ];
+    let mut bind_values: Vec<Box<dyn ToSql>> = Vec::new();
+
+    match query.scope.as_deref() {
+        Some("inbox") => {
+            conditions.push("t.project_id IS NULL".to_string());
+        }
+        Some("today") => {
+            let idx = bind_values.len() + 1;
+            conditions.push(format!("(t.due_date IS NOT NULL AND t.due_date <= ?{idx})"));
+            bind_values.push(Box::new(today_local.to_string()));
+        }
+        Some("upcoming") => {
+            let idx = bind_values.len() + 1;
+            conditions.push(format!("(t.due_date IS NOT NULL AND t.due_date >= ?{idx})"));
+            bind_values.push(Box::new(today_local.to_string()));
+        }
+        Some("anytime") => {
+            conditions.push("t.due_date IS NULL".to_string());
+            conditions.push("t.status = 'todo'".to_string());
+        }
+        Some("completed") => {
+            conditions.push("t.status = 'completed'".to_string());
+        }
+        _ => {}
+    }
+
+    if let Some(ref project_id) = query.project_id {
+        let idx = bind_values.len() + 1;
+        conditions.push(format!("t.project_id = ?{idx}"));
+        bind_values.push(Box::new(project_id.clone()));
+    }
+
+    if let Some(ref label_id) = query.label_id {
+        let idx = bind_values.len() + 1;
+        conditions.push(format!(
+            "EXISTS (SELECT 1 FROM task_labels tl WHERE tl.task_id = t.id AND tl.label_id = ?{idx})"
+        ));
+        bind_values.push(Box::new(label_id.clone()));
+    }
+
+    if let Some(ref status) = query.status {
+        if status == "todo" || status == "completed" {
+            let idx = bind_values.len() + 1;
+            conditions.push(format!("t.status = ?{idx}"));
+            bind_values.push(Box::new(status.clone()));
+        }
+    } else if !query.include_completed.unwrap_or(true) {
+        conditions.push("t.status = 'todo'".to_string());
+    }
+
+    if let Some(priority) = query.priority {
+        let idx = bind_values.len() + 1;
+        conditions.push(format!("t.priority = ?{idx}"));
+        bind_values.push(Box::new(priority));
+    }
+
+    if let Some(pattern) = query.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let idx = bind_values.len() + 1;
+        conditions.push(format!(
+            "(LOWER(t.title) LIKE LOWER(?{idx}) OR LOWER(COALESCE(t.description, '')) LIKE LOWER(?{idx}))"
+        ));
+        bind_values.push(Box::new(format!("%{pattern}%")));
+    }
+
+    let where_clause = conditions.join(" AND ");
+    let count_sql = format!("SELECT COUNT(*) FROM tasks t WHERE {where_clause}");
+    let count_refs: Vec<&dyn ToSql> = bind_values.iter().map(|b| b.as_ref()).collect();
+    let total_count: i64 = conn.query_row(&count_sql, count_refs.as_slice(), |row| row.get(0))?;
+
+    let dir = match query.sort_direction.as_deref() {
+        Some("desc") => "DESC",
+        _ => "ASC",
+    };
+
+    let order_by = match query.sort_by.as_deref() {
+        Some("due_date") => format!(
+            "CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END ASC, t.due_date {dir}, COALESCE(t.due_time, '99:99') {dir}, t.priority ASC"
+        ),
+        Some("priority") => format!("t.priority {dir}, t.position ASC"),
+        Some("created_at") => format!("t.created_at {dir}"),
+        Some("updated_at") => format!("t.updated_at {dir}"),
+        Some("title") => format!("LOWER(t.title) {dir}, t.position ASC"),
+        Some("project") => format!(
+            "CASE WHEN t.project_id IS NULL THEN 1 ELSE 0 END ASC, COALESCE((SELECT p.name FROM projects p WHERE p.id = t.project_id), '') {dir}, t.position ASC"
+        ),
+        Some("status") => format!("CASE WHEN t.status = 'todo' THEN 0 ELSE 1 END {dir}, t.position ASC"),
+        _ => format!("t.position {dir}, t.created_at DESC"),
+    };
+
+    let limit = query.limit.unwrap_or(200).clamp(1, 1000);
+    let offset = query.offset.unwrap_or(0).max(0);
+
+    let limit_idx = bind_values.len() + 1;
+    let offset_idx = bind_values.len() + 2;
+    bind_values.push(Box::new(limit));
+    bind_values.push(Box::new(offset));
+
+    let data_sql = format!(
+        "SELECT {TASK_SELECT_COLUMNS}
+         FROM tasks t
+         WHERE {where_clause}
+         ORDER BY {order_by}
+         LIMIT ?{limit_idx} OFFSET ?{offset_idx}"
+    );
+    let data_refs: Vec<&dyn ToSql> = bind_values.iter().map(|b| b.as_ref()).collect();
+    let mut stmt = conn.prepare(&data_sql)?;
+    let rows = stmt.query_map(data_refs.as_slice(), map_task_row)?;
+    let collected: rusqlite::Result<Vec<Task>> = rows.collect();
+    let items = attach_labels(conn, collected?)?;
+    let has_more = offset + (items.len() as i64) < total_count;
+
+    Ok(TaskViewPageResult {
+        items,
+        total_count,
+        has_more,
+    })
+}
+
+pub fn bulk_set_completed(
+    conn: &Connection,
+    task_ids: &[String],
+    completed: bool,
+    now: &str,
+) -> rusqlite::Result<()> {
+    let status = if completed { "completed" } else { "todo" };
+    let completed_at = if completed { Some(now) } else { None };
+    for id in task_ids {
+        conn.execute(
+            "UPDATE tasks SET status = ?2, completed_at = ?3, updated_at = ?4 WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, status, completed_at, now],
+        )?;
+    }
+    Ok(())
 }

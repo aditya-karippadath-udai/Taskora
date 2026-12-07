@@ -1,8 +1,11 @@
 import {useEffect} from 'react';
 import {useNavigate} from 'react-router-dom';
+import {toast} from 'sonner';
 import {useSearchStore} from '@/stores/searchStore';
 import {useUIStore} from '@/stores/uiStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
+import {useSelectionStore} from '@/stores/selectionStore';
+import {useTaskStore} from '@/features/tasks/stores/taskStore';
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
@@ -13,6 +16,20 @@ function isEditableElement(target: EventTarget | null): boolean {
     return true;
   }
   return target.isContentEditable;
+}
+
+function isInteractiveControl(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  if (isEditableElement(target)) {
+    return true;
+  }
+  return Boolean(
+    target.closest(
+      'button, a, [role="button"], [role="checkbox"], [role="menuitem"], [role="option"]',
+    ),
+  );
 }
 
 export function useKeyboardShortcuts(): void {
@@ -30,9 +47,25 @@ export function useKeyboardShortcuts(): void {
   const isShortcutsOpen = useUIStore((state) => state.isShortcutsOpen);
 
   const isDetailsOpen = useDetailsPanelStore((state) => state.isOpen);
+  const openTaskPanel = useDetailsPanelStore((state) => state.openTaskPanel);
   const closeDetails = useDetailsPanelStore((state) => state.closePanel);
 
+  const focusedTaskId = useSelectionStore((state) => state.focusedTaskId);
+  const allTasks = useTaskStore((state) => state.allTasks);
+  const completeTask = useTaskStore((state) => state.completeTask);
+  const reopenTask = useTaskStore((state) => state.reopenTask);
+  const loadSubtasks = useTaskStore((state) => state.loadSubtasks);
+  const loadTaskActivity = useTaskStore((state) => state.loadTaskActivity);
+
   useEffect(() => {
+    const hasOpenModal =
+      isSearchOpen ||
+      isQuickAddOpen ||
+      isTaskEditorOpen ||
+      isAddProjectOpen ||
+      isHelpOpen ||
+      isShortcutsOpen;
+
     const handleKeyDown = (event: KeyboardEvent) => {
       const hasPrimaryModifier = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
@@ -57,6 +90,51 @@ export function useKeyboardShortcuts(): void {
         if (isDetailsOpen && !isEditableElement(event.target)) {
           event.preventDefault();
           closeDetails();
+        }
+        return;
+      }
+
+      // Focused task quick actions (Enter to open details, Space to complete/reopen)
+      if (!hasPrimaryModifier && !event.altKey && !event.shiftKey && !hasOpenModal) {
+        if (
+          (event.key === 'Enter' || event.key === ' ') &&
+          focusedTaskId &&
+          !isInteractiveControl(event.target)
+        ) {
+          const focusedTask = allTasks.find((t) => t.id === focusedTaskId && !t.deletedAt);
+          if (!focusedTask) {
+            return;
+          }
+
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            openTaskPanel(focusedTask);
+            void loadSubtasks(focusedTask.id);
+            void loadTaskActivity(focusedTask.id);
+            return;
+          }
+
+          if (event.key === ' ') {
+            event.preventDefault();
+            if (focusedTask.status === 'completed') {
+              void reopenTask(focusedTask.id)
+                .then(() => toast.success(`Reopened "${focusedTask.title}"`))
+                .catch((error: unknown) => {
+                  toast.error(
+                    error instanceof Error ? error.message : 'Unable to update task status.',
+                  );
+                });
+            } else {
+              void completeTask(focusedTask.id)
+                .then(() => toast.success(`Completed "${focusedTask.title}"`))
+                .catch((error: unknown) => {
+                  toast.error(
+                    error instanceof Error ? error.message : 'Unable to update task status.',
+                  );
+                });
+            }
+            return;
+          }
         }
         return;
       }
@@ -102,6 +180,12 @@ export function useKeyboardShortcuts(): void {
           closeAllOverlays();
           navigate('/upcoming');
           break;
+        case '4':
+          event.preventDefault();
+          closeSearch();
+          closeAllOverlays();
+          navigate('/anytime');
+          break;
         case ',':
           event.preventDefault();
           closeSearch();
@@ -130,6 +214,13 @@ export function useKeyboardShortcuts(): void {
     isHelpOpen,
     isShortcutsOpen,
     isDetailsOpen,
+    openTaskPanel,
     closeDetails,
+    focusedTaskId,
+    allTasks,
+    completeTask,
+    reopenTask,
+    loadSubtasks,
+    loadTaskActivity,
   ]);
 }

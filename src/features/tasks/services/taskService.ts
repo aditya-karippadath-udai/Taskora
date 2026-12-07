@@ -2,12 +2,16 @@ import {invoke} from '@tauri-apps/api/core';
 import {isTauriRuntime} from '@/services/tauri';
 import {webTaskStorage} from '@/features/tasks/services/webTaskStorage';
 import type {
+  BulkUpdateTasksInput,
+  CompletedDateGroup,
   CreateSubtaskInput,
   CreateTaskInput,
   ReorderTasksInput,
   SearchTasksResponse,
   Task,
   TaskActivity,
+  TaskViewPageResult,
+  TaskViewQuery,
   TodayTasksResponse,
   UpdateSubtaskInput,
   UpdateTaskInput,
@@ -196,5 +200,83 @@ export const taskService = {
       return webTaskStorage.getTaskActivity(taskId);
     }
     return invoke<TaskActivity[]>('get_task_activity', {taskId});
+  },
+
+  async getTasksByDateRange(
+    startDate: string,
+    endDate: string,
+    includeCompleted: boolean = true,
+  ): Promise<Task[]> {
+    if (!isTauriRuntime()) {
+      return webTaskStorage.getTasksByDateRange(startDate, endDate, includeCompleted);
+    }
+    return invoke<Task[]>('get_tasks_by_date_range', {startDate, endDate, includeCompleted});
+  },
+
+  async getUpcomingTasks(limit: number = 500, offset: number = 0): Promise<Task[]> {
+    const todayDate = getLocalTodayYmd();
+    if (!isTauriRuntime()) {
+      return webTaskStorage.getUpcomingTasks(todayDate, limit, offset);
+    }
+    return invoke<Task[]>('get_upcoming_tasks', {todayDate, limit, offset});
+  },
+
+  async getOverdueTasks(): Promise<Task[]> {
+    const todayDate = getLocalTodayYmd();
+    if (!isTauriRuntime()) {
+      return webTaskStorage.getOverdueTasks(todayDate);
+    }
+    return invoke<Task[]>('get_overdue_tasks', {todayDate});
+  },
+
+  async getCompletedTasksByDate(
+    options: {
+      limit?: number;
+      offset?: number;
+      dateGroup?: CompletedDateGroup | 'all';
+      search?: string;
+    } = {},
+  ): Promise<TaskViewPageResult> {
+    const todayDate = getLocalTodayYmd();
+    if (!isTauriRuntime()) {
+      return webTaskStorage.getCompletedTasksByDate({...options, todayDate});
+    }
+    return invoke<TaskViewPageResult>('get_completed_tasks_by_date', {
+      limit: options.limit,
+      offset: options.offset,
+      dateGroup: options.dateGroup && options.dateGroup !== 'all' ? options.dateGroup : undefined,
+      search: options.search,
+      todayDate,
+    });
+  },
+
+  async getTaskViewData(query: TaskViewQuery = {}): Promise<TaskViewPageResult> {
+    const todayDate = query.todayDate ?? getLocalTodayYmd();
+    if (!isTauriRuntime()) {
+      return webTaskStorage.getTaskViewData({...query, todayDate});
+    }
+    return invoke<TaskViewPageResult>('get_task_view_data', {query: {...query, todayDate}});
+  },
+
+  async bulkCompleteTasks(taskIds: string[], completed: boolean): Promise<Task[]> {
+    if (!isTauriRuntime()) {
+      return webTaskStorage.bulkCompleteTasks(taskIds, completed);
+    }
+    return invoke<Task[]>('bulk_complete_tasks', {taskIds, completed});
+  },
+
+  async bulkUpdateTasks(input: BulkUpdateTasksInput): Promise<Task[]> {
+    if (!isTauriRuntime()) {
+      return webTaskStorage.bulkUpdateTasks(input);
+    }
+    return invoke<Task[]>('bulk_update_tasks', {input});
+  },
+
+  async bulkDeleteTasks(taskIds: string[]): Promise<void> {
+    if (!isTauriRuntime()) {
+      webTaskStorage.bulkDeleteTasks(taskIds);
+      return;
+    }
+    return invoke<void>('bulk_delete_tasks', {taskIds});
   },
 };

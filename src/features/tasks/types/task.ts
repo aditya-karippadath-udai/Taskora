@@ -1,4 +1,5 @@
 import type {Label} from '@/features/labels/types/label';
+import type {Project} from '@/features/projects/types/project';
 
 export type TaskPriority = 1 | 2 | 3 | 4;
 
@@ -106,12 +107,137 @@ export interface SearchTasksResponse {
 }
 
 export type TaskSortField =
-  'manual' | 'created_at' | 'due_date' | 'priority' | 'title' | 'updated_at';
+  'manual' | 'created_at' | 'due_date' | 'priority' | 'title' | 'updated_at' | 'project' | 'status';
 
 export type SortDirection = 'asc' | 'desc';
 
-export type TaskGroupBy = 'none' | 'priority' | 'due_date' | 'status';
+export type TaskGroupBy =
+  'none' | 'priority' | 'due_date' | 'status' | 'project' | 'section' | 'label' | 'created_at';
 
 export type PriorityFilter = 'all' | TaskPriority;
 
-export type CompletedDateGroup = 'today' | 'yesterday' | 'previous_7_days' | 'older';
+export type CompletedDateGroup =
+  'today' | 'yesterday' | 'previous_7_days' | 'previous_30_days' | 'older';
+
+export type ViewMode = 'list' | 'board' | 'table';
+
+export type ViewDensity = 'comfortable' | 'compact';
+
+export type BoardGroupMode = 'status' | 'priority' | 'due_date' | 'project';
+
+export type TableColumnKey =
+  'task' | 'priority' | 'status' | 'dueDate' | 'project' | 'section' | 'labels' | 'createdAt';
+
+export interface ViewPreferences {
+  scopeKey: string;
+  viewMode: ViewMode;
+  sortBy: TaskSortField;
+  sortDirection: SortDirection;
+  groupBy: TaskGroupBy;
+  showCompleted: boolean;
+  showDescriptions: boolean;
+  density: ViewDensity;
+  showLabels: boolean;
+  showDueTimes: boolean;
+  visibleColumns: TableColumnKey[];
+  columnWidths: Record<string, number>;
+  updatedAt: string;
+}
+
+export interface TaskViewQuery {
+  scope?: string;
+  projectId?: string;
+  labelId?: string;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  search?: string;
+  includeCompleted?: boolean;
+  todayDate?: string;
+  limit?: number;
+  offset?: number;
+  sortBy?: TaskSortField;
+  sortDirection?: SortDirection;
+}
+
+export interface TaskViewPageResult {
+  items: Task[];
+  totalCount: number;
+  hasMore: boolean;
+}
+
+export interface BulkUpdateTasksInput {
+  taskIds: string[];
+  priority?: TaskPriority;
+  dueDate?: string | null;
+  projectId?: string | null;
+  sectionId?: string | null;
+  addLabelIds?: string[];
+  removeLabelIds?: string[];
+  isArchived?: boolean;
+}
+
+export interface DailyCompletionStat {
+  date: string;
+  label: string;
+  count: number;
+}
+
+export interface DashboardSummary {
+  dueTodayCount: number;
+  completedTodayCount: number;
+  overdueCount: number;
+  upcomingCount: number;
+  completedThisWeekCount: number;
+  completedPreviousWeekCount: number;
+  dailyCompletions: DailyCompletionStat[];
+}
+
+export interface RecentSearchItem {
+  id: string;
+  query: string;
+  searchedAt: string;
+}
+
+export interface SavedFilterCriteria {
+  priority?: TaskPriority | null;
+  projectId?: string | null;
+  labelId?: string | null;
+  status?: TaskStatus | 'all';
+  dueRange?: 'all' | 'overdue' | 'today' | 'upcoming' | 'no_date';
+  search?: string;
+}
+
+export interface SavedFilter {
+  id: string;
+  name: string;
+  description: string | null;
+  filterJson: string;
+  color: string;
+  isFavorite: boolean;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSavedFilterInput {
+  name: string;
+  description?: string | null;
+  filterJson: string;
+  color?: string;
+  isFavorite?: boolean;
+}
+
+export interface UpdateSavedFilterInput {
+  id: string;
+  name?: string;
+  description?: string | null;
+  filterJson?: string;
+  color?: string;
+  isFavorite?: boolean;
+}
+
+export interface FavoriteItemsResponse {
+  projects: Project[];
+  tasks: Task[];
+  filters: SavedFilter[];
+}

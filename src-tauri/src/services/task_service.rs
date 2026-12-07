@@ -1,4 +1,4 @@
-use chrono::{Local, NaiveDate, NaiveTime, Utc};
+use chrono::{Duration, Local, NaiveDate, NaiveTime, Utc};
 use rusqlite::Connection;
 use thiserror::Error;
 use uuid::Uuid;
@@ -6,8 +6,9 @@ use uuid::Uuid;
 use crate::database::queries::{label_queries, project_queries, section_queries, task_queries};
 use crate::database::{DatabaseError, DatabaseState};
 use crate::models::{
-    CreateSubtaskInput, CreateTaskInput, ReorderTasksInput, SearchTasksResponse, Task,
-    TaskActivity, TaskStatus, TodayTasksResponse, UpdateSubtaskInput, UpdateTaskInput,
+    BulkUpdateTasksInput, CreateSubtaskInput, CreateTaskInput, ReorderTasksInput,
+    SearchTasksResponse, Task, TaskActivity, TaskStatus, TaskViewPageResult, TaskViewQuery,
+    TodayTasksResponse, UpdateSubtaskInput, UpdateTaskInput,
 };
 
 #[derive(Debug, Error)]
@@ -981,6 +982,294 @@ pub fn get_task_activity(
     db.with_connection(|conn| Ok(task_queries::select_task_activity(conn, task_id)?))
 }
 
+pub fn get_tasks_by_date_range(
+    db: &DatabaseState,
+    start_date: &str,
+    end_date: &str,
+    include_completed: Option<bool>,
+) -> Result<Vec<Task>, TaskServiceError> {
+    let start = validate_date_opt(Some(start_date.to_string()), "Start date")?
+        .ok_or_else(|| TaskServiceError::Validation("Start date is required.".to_string()))?;
+    let end = validate_date_opt(Some(end_date.to_string()), "End date")?
+        .ok_or_else(|| TaskServiceError::Validation("End date is required.".to_string()))?;
+    if end < start {
+        return Err(TaskServiceError::Validation(
+            "End date must be on or after start date.".to_string(),
+        ));
+    }
+    db.with_connection(|conn| {
+        Ok(task_queries::select_tasks_by_date_range(
+            conn,
+            &start,
+            &end,
+            include_completed.unwrap_or(true),
+        )?)
+    })
+}
+
+pub fn get_upcoming_tasks(
+    db: &DatabaseState,
+    today_override: Option<&str>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<Vec<Task>, TaskServiceError> {
+    let today = match today_override {
+        Some(date) => {
+            validate_date_opt(Some(date.to_string()), "Date")?.unwrap_or_else(local_today_ymd)
+        }
+        None => local_today_ymd(),
+    };
+    let clamped_limit = limit.unwrap_or(500).clamp(1, 2000);
+    let safe_offset = offset.unwrap_or(0).max(0);
+    db.with_connection(|conn| {
+        Ok(task_queries::select_upcoming_tasks(
+            conn,
+            &today,
+            clamped_limit,
+            safe_offset,
+        )?)
+    })
+}
+
+pub fn get_overdue_tasks(
+    db: &DatabaseState,
+    today_override: Option<&str>,
+) -> Result<Vec<Task>, TaskServiceError> {
+    let today = match today_override {
+        Some(date) => {
+            validate_date_opt(Some(date.to_string()), "Date")?.unwrap_or_else(local_today_ymd)
+        }
+        None => local_today_ymd(),
+    };
+    db.with_connection(|conn| Ok(task_queries::select_overdue_tasks(conn, &today)?))
+}
+
+pub fn get_completed_tasks_by_date(
+    db: &DatabaseState,
+    limit: Option<i64>,
+    offset: Option<i64>,
+    date_group: Option<&str>,
+    search: Option<&str>,
+    today_override: Option<&str>,
+) -> Result<TaskViewPageResult, TaskServiceError> {
+    let today_str = match today_override {
+        Some(date) => {
+            validate_date_opt(Some(date.to_string()), "Date")?.unwrap_or_else(local_today_ymd)
+        }
+        None => local_today_ymd(),
+    };
+    let today_naive = NaiveDate::parse_from_str(&today_str, "%Y-%m-%d")
+        .unwrap_or_else(|_| Local::now().date_naive());
+
+    let (start_local, end_local): (Option<String>, Option<String>) = match date_group {
+        Some("today") => (Some(today_str.clone()), Some(today_str.clone())),
+        Some("yesterday") => {
+            let yest = (today_naive - Duration::days(1)).format("%Y-%m-%d").to_string();
+            (Some(yest.clone()), Some(yest))
+        }
+        Some("previous_7_days") => {
+            let start = (today_naive - Duration::days(7)).format("%Y-%m-%d").to_string();
+            let end = (today_naive - Duration::days(2)).format("%Y-%m-%d").to_string();
+            (Some(start), Some(end))
+        }
+        Some("previous_30_days") => {
+            let start = (today_naive - Duration::days(30)).format("%Y-%m-%d").to_string();
+            let end = (today_naive - Duration::days(8)).format("%Y-%m-%d").to_string();
+            (Some(start), Some(end))
+        }
+        Some("older") => {
+            let end = (today_naive - Duration::days(31)).format("%Y-%m-%d").to_string();
+            (None, Some(end))
+        }
+        _ => (None, None),
+    };
+
+    let clamped_limit = limit.unwrap_or(100).clamp(1, 500);
+    let safe_offset = offset.unwrap_or(0).max(0);
+
+    db.with_connection(|conn| {
+        Ok(task_queries::select_completed_tasks_paginated(
+            conn,
+            clamped_limit,
+            safe_offset,
+            search,
+            start_local.as_deref(),
+            end_local.as_deref(),
+        )?)
+    })
+}
+
+pub fn get_task_view_data(
+    db: &DatabaseState,
+    query: TaskViewQuery,
+) -> Result<TaskViewPageResult, TaskServiceError> {
+    let today = match query.today_date.as_deref() {
+        Some(date) => {
+            validate_date_opt(Some(date.to_string()), "Date")?.unwrap_or_else(local_today_ymd)
+        }
+        None => local_today_ymd(),
+    };
+    db.with_connection(|conn| Ok(task_queries::select_task_view_data(conn, &query, &today)?))
+}
+
+pub fn bulk_complete_tasks(
+    db: &DatabaseState,
+    task_ids: Vec<String>,
+    completed: bool,
+) -> Result<Vec<Task>, TaskServiceError> {
+    if task_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let now = utc_now_iso();
+    db.with_connection(|conn| {
+        let tx = conn.transaction()?;
+        task_queries::bulk_set_completed(&tx, &task_ids, completed, &now)?;
+        for id in &task_ids {
+            if let Some(task) = task_queries::select_task_by_id(&tx, id)? {
+                let (event_type, desc) = if completed {
+                    ("completed", format!("Completed \"{}\"", task.title))
+                } else {
+                    ("reopened", format!("Reopened \"{}\"", task.title))
+                };
+                record_activity(&tx, id, event_type, desc, &now)?;
+            }
+        }
+        let mut updated = Vec::with_capacity(task_ids.len());
+        for id in &task_ids {
+            if let Some(task) = task_queries::select_task_by_id(&tx, id)? {
+                updated.push(task);
+            }
+        }
+        tx.commit()?;
+        Ok(updated)
+    })
+}
+
+pub fn bulk_update_tasks(
+    db: &DatabaseState,
+    input: BulkUpdateTasksInput,
+) -> Result<Vec<Task>, TaskServiceError> {
+    if input.task_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    if let Some(priority) = input.priority {
+        validate_priority(priority)?;
+    }
+
+    let validated_due_date = match input.due_date {
+        Some(opt) => Some(validate_date_opt(opt, "Due date")?),
+        None => None,
+    };
+
+    let normalized_project_opt = input
+        .project_id
+        .map(|opt| normalize_optional_text(opt));
+    let normalized_section_opt = input
+        .section_id
+        .map(|opt| normalize_optional_text(opt));
+
+    db.with_connection(|conn| {
+        if let Some(ref proj_opt) = normalized_project_opt {
+            let target_sec = normalized_section_opt.as_ref().and_then(|s| s.as_deref());
+            validate_project_and_section_scope(conn, proj_opt.as_deref(), target_sec)?;
+        }
+
+        let now = utc_now_iso();
+        let tx = conn.transaction()?;
+
+        for id in &input.task_ids {
+            let mut existing = match task_queries::select_task_by_id(&tx, id)? {
+                Some(t) if t.deleted_at.is_none() => t,
+                _ => continue,
+            };
+
+            if let Some(priority) = input.priority {
+                existing.priority = priority;
+            }
+            if let Some(ref due_opt) = validated_due_date {
+                existing.due_date = due_opt.clone();
+            }
+            if let Some(ref proj_opt) = normalized_project_opt {
+                if &existing.project_id != proj_opt && normalized_section_opt.is_none() {
+                    existing.section_id = None;
+                }
+                existing.project_id = proj_opt.clone();
+            }
+            if let Some(ref sec_opt) = normalized_section_opt {
+                existing.section_id = sec_opt.clone();
+            }
+            if let Some(archived) = input.is_archived {
+                existing.is_archived = archived;
+            }
+
+            validate_project_and_section_scope(
+                &tx,
+                existing.project_id.as_deref(),
+                existing.section_id.as_deref(),
+            )?;
+
+            existing.updated_at = now.clone();
+            task_queries::update_task_record(&tx, &existing)?;
+
+            if let Some(ref add_labels) = input.add_label_ids {
+                for lid in add_labels {
+                    let trimmed = lid.trim();
+                    if !trimmed.is_empty()
+                        && label_queries::select_label_by_id(&tx, trimmed)?.is_some()
+                    {
+                        label_queries::assign_label_to_task(&tx, &existing.id, trimmed, &now)?;
+                    }
+                }
+            }
+            if let Some(ref remove_labels) = input.remove_label_ids {
+                for lid in remove_labels {
+                    label_queries::remove_label_from_task(&tx, &existing.id, lid.trim())?;
+                }
+            }
+            record_activity(&tx, &existing.id, "updated", "Bulk updated task", &now)?;
+        }
+
+        let mut results = Vec::with_capacity(input.task_ids.len());
+        for id in &input.task_ids {
+            if let Some(task) = task_queries::select_task_by_id(&tx, id)? {
+                results.push(task);
+            }
+        }
+        tx.commit()?;
+        Ok(results)
+    })
+}
+
+pub fn bulk_delete_tasks(db: &DatabaseState, task_ids: Vec<String>) -> Result<(), TaskServiceError> {
+    if task_ids.is_empty() {
+        return Ok(());
+    }
+    let now = utc_now_iso();
+    db.with_connection(|conn| {
+        let tx = conn.transaction()?;
+        for id in &task_ids {
+            if let Some(task) = task_queries::select_task_by_id(&tx, id)? {
+                if task.deleted_at.is_some() {
+                    continue;
+                }
+                let mut tree = vec![task.id.clone()];
+                tree.extend(task_queries::select_descendant_ids(&tx, &task.id)?);
+                task_queries::soft_delete_tree(&tx, &tree, &now)?;
+                record_activity(
+                    &tx,
+                    &task.id,
+                    "deleted",
+                    format!("Moved \"{}\" to Trash", task.title),
+                    &now,
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1231,5 +1520,67 @@ mod tests {
         }
 
         let _ = std::fs::remove_file(&temp_path);
+    }
+
+    #[test]
+    fn test_phase4_bulk_operations_date_range_and_pagination() {
+        let db = DatabaseState::initialize_in_memory().expect("db init");
+        let mut ids = Vec::new();
+        for idx in 0..5 {
+            let mut input = make_input(&format!("Bulk Task {idx}"));
+            input.due_date = Some(format!("2026-12-1{}", idx));
+            let created = create_task(&db, input).expect("create");
+            ids.push(created.id);
+        }
+
+        let range = get_tasks_by_date_range(&db, "2026-12-10", "2026-12-12", Some(true))
+            .expect("date range");
+        assert_eq!(range.len(), 3);
+
+        let completed = bulk_complete_tasks(&db, ids[0..2].to_vec(), true).expect("bulk complete");
+        assert_eq!(completed.len(), 2);
+        assert!(completed.iter().all(|t| t.status == TaskStatus::Completed));
+
+        let updated = bulk_update_tasks(
+            &db,
+            BulkUpdateTasksInput {
+                task_ids: ids[2..4].to_vec(),
+                priority: Some(1),
+                due_date: Some(Some("2026-12-20".to_string())),
+                project_id: None,
+                section_id: None,
+                add_label_ids: None,
+                remove_label_ids: None,
+                is_archived: None,
+            },
+        )
+        .expect("bulk update");
+        assert_eq!(updated.len(), 2);
+        assert!(updated.iter().all(|t| t.priority == 1 && t.due_date.as_deref() == Some("2026-12-20")));
+
+        let page1 = get_task_view_data(
+            &db,
+            TaskViewQuery {
+                scope: None,
+                project_id: None,
+                label_id: None,
+                status: None,
+                priority: None,
+                search: None,
+                include_completed: Some(true),
+                today_date: Some("2026-12-06".to_string()),
+                limit: Some(2),
+                offset: Some(0),
+                sort_by: Some("title".to_string()),
+                sort_direction: Some("asc".to_string()),
+            },
+        )
+        .expect("page1");
+        assert_eq!(page1.total_count, 5);
+        assert_eq!(page1.items.len(), 2);
+        assert!(page1.has_more);
+
+        bulk_delete_tasks(&db, ids[4..5].to_vec()).expect("bulk delete");
+        assert_eq!(get_all_tasks(&db).expect("remaining").len(), 4);
     }
 }

@@ -19,6 +19,7 @@ import {useTaskStore} from '@/features/tasks/stores/taskStore';
 interface ProjectStoreState {
   projects: Project[];
   favoriteProjects: Project[];
+  recentProjects: Project[];
   archivedProjects: Project[];
   sectionsByProject: Record<string, Section[]>;
   statisticsByProject: Record<string, ProjectStatistics>;
@@ -28,6 +29,7 @@ interface ProjectStoreState {
   error: string | null;
 
   refreshProjects: () => Promise<void>;
+  touchProjectAccess: (projectId: string) => Promise<void>;
   loadProjectDetails: (projectId: string) => Promise<{
     project: Project;
     sections: Section[];
@@ -68,6 +70,7 @@ function getErrorMessage(error: unknown): string {
 export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   projects: [],
   favoriteProjects: [],
+  recentProjects: [],
   archivedProjects: [],
   sectionsByProject: {},
   statisticsByProject: {},
@@ -79,16 +82,19 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   refreshProjects: async () => {
     set({isLoading: true, error: null});
     try {
-      const [projects, favoriteProjects, archivedProjects, templates] = await Promise.all([
-        projectService.getProjects(),
-        projectService.getFavoriteProjects(),
-        projectService.getArchivedProjects(),
-        templateService.getProjectTemplates(),
-      ]);
+      const [projects, favoriteProjects, recentProjects, archivedProjects, templates] =
+        await Promise.all([
+          projectService.getProjects(),
+          projectService.getFavoriteProjects(),
+          projectService.getRecentProjects(6),
+          projectService.getArchivedProjects(),
+          templateService.getProjectTemplates(),
+        ]);
 
       set({
         projects,
         favoriteProjects,
+        recentProjects,
         archivedProjects,
         templates,
         isLoading: false,
@@ -97,6 +103,12 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     } catch (error) {
       set({isLoading: false, error: getErrorMessage(error)});
     }
+  },
+
+  touchProjectAccess: async (projectId) => {
+    await projectService.touchProjectAccess(projectId);
+    const recentProjects = await projectService.getRecentProjects(6);
+    set({recentProjects});
   },
 
   loadProjectDetails: async (projectId) => {

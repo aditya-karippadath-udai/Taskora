@@ -98,3 +98,19 @@ pub fn get_favorite_projects(db: State<'_, DatabaseState>) -> Result<Vec<Project
 pub fn get_archived_projects(db: State<'_, DatabaseState>) -> Result<Vec<Project>, String> {
     project_service::get_archived_projects(&db).map_err(|err| err.to_string())
 }
+
+#[tauri::command]
+pub fn get_recent_projects(
+    db: State<'_, DatabaseState>,
+    limit: Option<i64>,
+) -> Result<Vec<Project>, String> {
+    project_service::get_recent_projects(&db, limit).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn touch_project_access(
+    db: State<'_, DatabaseState>,
+    project_id: String,
+) -> Result<(), String> {
+    project_service::touch_project_access(&db, &project_id).map_err(|err| err.to_string())
+}
