@@ -33,15 +33,15 @@ impl From<rusqlite::Error> for TaskServiceError {
     }
 }
 
-fn utc_now_iso() -> String {
+pub(crate) fn utc_now_iso() -> String {
     Utc::now().to_rfc3339()
 }
 
-fn local_today_ymd() -> String {
+pub(crate) fn local_today_ymd() -> String {
     Local::now().format("%Y-%m-%d").to_string()
 }
 
-fn validate_title(raw: &str) -> Result<String, TaskServiceError> {
+pub(crate) fn validate_title(raw: &str) -> Result<String, TaskServiceError> {
     let trimmed = raw.trim().to_string();
     if trimmed.is_empty() {
         return Err(TaskServiceError::Validation(
@@ -56,7 +56,7 @@ fn validate_title(raw: &str) -> Result<String, TaskServiceError> {
     Ok(trimmed)
 }
 
-fn normalize_optional_text(raw: Option<String>) -> Option<String> {
+pub(crate) fn normalize_optional_text(raw: Option<String>) -> Option<String> {
     raw.and_then(|value| {
         let trimmed = value.trim().to_string();
         if trimmed.is_empty() {
@@ -67,7 +67,7 @@ fn normalize_optional_text(raw: Option<String>) -> Option<String> {
     })
 }
 
-fn validate_priority(priority: i32) -> Result<i32, TaskServiceError> {
+pub(crate) fn validate_priority(priority: i32) -> Result<i32, TaskServiceError> {
     if !(1..=4).contains(&priority) {
         return Err(TaskServiceError::Validation(
             "Priority must be between 1 (Urgent) and 4 (Low).".to_string(),
@@ -76,7 +76,7 @@ fn validate_priority(priority: i32) -> Result<i32, TaskServiceError> {
     Ok(priority)
 }
 
-fn validate_date_opt(raw: Option<String>, field_name: &str) -> Result<Option<String>, TaskServiceError> {
+pub(crate) fn validate_date_opt(raw: Option<String>, field_name: &str) -> Result<Option<String>, TaskServiceError> {
     match normalize_optional_text(raw) {
         None => Ok(None),
         Some(value) => {
@@ -90,7 +90,7 @@ fn validate_date_opt(raw: Option<String>, field_name: &str) -> Result<Option<Str
     }
 }
 
-fn validate_time_opt(raw: Option<String>) -> Result<Option<String>, TaskServiceError> {
+pub(crate) fn validate_time_opt(raw: Option<String>) -> Result<Option<String>, TaskServiceError> {
     match normalize_optional_text(raw) {
         None => Ok(None),
         Some(value) => {
@@ -104,7 +104,7 @@ fn validate_time_opt(raw: Option<String>) -> Result<Option<String>, TaskServiceE
     }
 }
 
-fn validate_duration_opt(duration: Option<i32>) -> Result<Option<i32>, TaskServiceError> {
+pub(crate) fn validate_duration_opt(duration: Option<i32>) -> Result<Option<i32>, TaskServiceError> {
     match duration {
         None => Ok(None),
         Some(minutes) if minutes <= 0 || minutes > 10_080 => Err(TaskServiceError::Validation(
@@ -147,7 +147,7 @@ pub fn validate_project_and_section_scope(
     Ok(())
 }
 
-fn sync_task_labels(
+pub(crate) fn sync_task_labels(
     conn: &Connection,
     task_id: &str,
     label_ids: &[String],
@@ -168,7 +168,7 @@ fn sync_task_labels(
     Ok(())
 }
 
-fn record_activity(
+pub(crate) fn record_activity(
     conn: &Connection,
     task_id: &str,
     event_type: &str,
@@ -220,9 +220,13 @@ fn validate_parent_relationship(
     Ok(())
 }
 
-pub fn create_task(
-    db: &DatabaseState,
+pub(crate) fn create_task_on_connection(
+    conn: &Connection,
     input: CreateTaskInput,
+    recurrence_rule_id: Option<String>,
+    occurrence_date: Option<String>,
+    is_recurring: bool,
+    now: &str,
 ) -> Result<Task, TaskServiceError> {
     let title = validate_title(&input.title)?;
     let description = normalize_optional_text(input.description);
@@ -235,108 +239,124 @@ pub fn create_task(
     let mut project_id = normalize_optional_text(input.project_id);
     let mut section_id = normalize_optional_text(input.section_id);
 
-    db.with_connection(|conn| {
-        if let Some(ref pid) = parent_task_id {
-            validate_parent_relationship(conn, None, pid)?;
-            if project_id.is_none() {
-                if let Some(parent) = task_queries::select_task_by_id(conn, pid)? {
-                    project_id = parent.project_id;
-                    section_id = parent.section_id;
-                }
+    if let Some(ref pid) = parent_task_id {
+        validate_parent_relationship(conn, None, pid)?;
+        if project_id.is_none() {
+            if let Some(parent) = task_queries::select_task_by_id(conn, pid)? {
+                project_id = parent.project_id;
+                section_id = parent.section_id;
             }
         }
+    }
 
-        validate_project_and_section_scope(conn, project_id.as_deref(), section_id.as_deref())?;
+    validate_project_and_section_scope(conn, project_id.as_deref(), section_id.as_deref())?;
 
+    let position = task_queries::next_position(conn, parent_task_id.as_deref())?;
+    let task_id = Uuid::new_v4().to_string();
+
+    let task = Task {
+        id: task_id.clone(),
+        title: title.clone(),
+        description,
+        priority,
+        status: TaskStatus::Todo,
+        due_date,
+        due_time,
+        deadline,
+        estimated_duration,
+        actual_duration: 0,
+        parent_task_id,
+        project_id,
+        section_id,
+        position,
+        is_favorite: input.is_favorite.unwrap_or(false),
+        is_archived: false,
+        created_at: now.to_string(),
+        updated_at: now.to_string(),
+        completed_at: None,
+        deleted_at: None,
+        recurrence_rule_id,
+        occurrence_date,
+        is_recurring,
+        recurrence_summary: None,
+        is_recurrence_modified: false,
+        subtask_count: 0,
+        completed_subtask_count: 0,
+        labels: Vec::new(),
+    };
+
+    task_queries::insert_task(conn, &task)?;
+
+    if let Some(ref label_ids) = input.label_ids {
+        sync_task_labels(conn, &task.id, label_ids, now)?;
+    }
+
+    record_activity(
+        conn,
+        &task.id,
+        "created",
+        format!("Created task \"{}\"", task.title),
+        now,
+    )?;
+
+    if let Some(subtitles) = input.subtasks {
+        for (idx, raw_sub) in subtitles.into_iter().enumerate() {
+            let sub_title = raw_sub.trim().to_string();
+            if sub_title.is_empty() {
+                continue;
+            }
+            let sub = Task {
+                id: Uuid::new_v4().to_string(),
+                title: sub_title.clone(),
+                description: None,
+                priority: 4,
+                status: TaskStatus::Todo,
+                due_date: None,
+                due_time: None,
+                deadline: None,
+                estimated_duration: None,
+                actual_duration: 0,
+                parent_task_id: Some(task.id.clone()),
+                project_id: task.project_id.clone(),
+                section_id: task.section_id.clone(),
+                position: idx as i32,
+                is_favorite: false,
+                is_archived: false,
+                created_at: now.to_string(),
+                updated_at: now.to_string(),
+                completed_at: None,
+                deleted_at: None,
+                recurrence_rule_id: None,
+                occurrence_date: None,
+                is_recurring: false,
+                recurrence_summary: None,
+                is_recurrence_modified: false,
+                subtask_count: 0,
+                completed_subtask_count: 0,
+                labels: Vec::new(),
+            };
+            task_queries::insert_task(conn, &sub)?;
+            record_activity(
+                conn,
+                &sub.id,
+                "created",
+                format!("Created subtask \"{}\"", sub.title),
+                now,
+            )?;
+        }
+    }
+
+    task_queries::select_task_by_id(conn, &task_id)?.ok_or(TaskServiceError::Database)
+}
+
+pub fn create_task(
+    db: &DatabaseState,
+    input: CreateTaskInput,
+) -> Result<Task, TaskServiceError> {
+    db.with_connection(|conn| {
         let tx = conn.transaction()?;
         let now = utc_now_iso();
-        let position = task_queries::next_position(&tx, parent_task_id.as_deref())?;
-        let task_id = Uuid::new_v4().to_string();
-
-        let task = Task {
-            id: task_id.clone(),
-            title: title.clone(),
-            description,
-            priority,
-            status: TaskStatus::Todo,
-            due_date,
-            due_time,
-            deadline,
-            estimated_duration,
-            actual_duration: 0,
-            parent_task_id,
-            project_id,
-            section_id,
-            position,
-            is_favorite: input.is_favorite.unwrap_or(false),
-            is_archived: false,
-            created_at: now.clone(),
-            updated_at: now.clone(),
-            completed_at: None,
-            deleted_at: None,
-            subtask_count: 0,
-            completed_subtask_count: 0,
-            labels: Vec::new(),
-        };
-
-        task_queries::insert_task(&tx, &task)?;
-
-        if let Some(ref label_ids) = input.label_ids {
-            sync_task_labels(&tx, &task.id, label_ids, &now)?;
-        }
-
-        record_activity(
-            &tx,
-            &task.id,
-            "created",
-            format!("Created task \"{}\"", task.title),
-            &now,
-        )?;
-
-        if let Some(subtitles) = input.subtasks {
-            for (idx, raw_sub) in subtitles.into_iter().enumerate() {
-                let sub_title = raw_sub.trim().to_string();
-                if sub_title.is_empty() {
-                    continue;
-                }
-                let sub = Task {
-                    id: Uuid::new_v4().to_string(),
-                    title: sub_title.clone(),
-                    description: None,
-                    priority: 4,
-                    status: TaskStatus::Todo,
-                    due_date: None,
-                    due_time: None,
-                    deadline: None,
-                    estimated_duration: None,
-                    actual_duration: 0,
-                    parent_task_id: Some(task.id.clone()),
-                    project_id: task.project_id.clone(),
-                    section_id: task.section_id.clone(),
-                    position: idx as i32,
-                    is_favorite: false,
-                    is_archived: false,
-                    created_at: now.clone(),
-                    updated_at: now.clone(),
-                    completed_at: None,
-                    deleted_at: None,
-                    subtask_count: 0,
-                    completed_subtask_count: 0,
-                    labels: Vec::new(),
-                };
-                task_queries::insert_task(&tx, &sub)?;
-                record_activity(
-                    &tx,
-                    &sub.id,
-                    "created",
-                    format!("Created subtask \"{}\"", sub.title),
-                    &now,
-                )?;
-            }
-        }
-
-        let persisted = task_queries::select_task_by_id(&tx, &task_id)?
-            .ok_or(TaskServiceError::Database)?;
+        let persisted = create_task_on_connection(&tx, input, None, None, false, &now)?;
         tx.commit()?;
         Ok(persisted)
     })
@@ -919,6 +939,11 @@ pub(crate) fn clone_task_recursive_into_scope(
         updated_at: now.to_string(),
         completed_at: None,
         deleted_at: None,
+        recurrence_rule_id: None,
+        occurrence_date: None,
+        is_recurring: false,
+        recurrence_summary: None,
+        is_recurrence_modified: false,
         subtask_count: 0,
         completed_subtask_count: 0,
         labels: Vec::new(),

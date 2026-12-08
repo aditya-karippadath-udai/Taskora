@@ -765,4 +765,125 @@ mod tests {
 
         invalidate_reference_cache();
     }
+
+    #[test]
+    fn recurrence_expressions_and_sqlite_integration() {
+        use crate::models::{CreateRecurrenceRuleInput, EndCondition, RecurrenceFrequency};
+        use crate::services::recurrence::recurrence_manager;
+
+        let refs = sample_refs();
+        let ctx = make_ctx("2026-12-06", "09:00");
+
+        let daily = parser::parse_with_references("Study Java every day", &ctx, &refs);
+        assert_eq!(daily.title, "Study Java");
+        let rec_daily = daily.recurrence.expect("daily recurrence parsed");
+        assert_eq!(rec_daily.frequency, RecurrenceFrequency::Daily);
+        assert_eq!(rec_daily.interval, 1);
+        assert!(daily.confidence.recurrence.unwrap_or(0.0) > 0.8);
+
+        let multi_wd = parser::parse_with_references(
+            "Exercise every Monday, Wednesday, and Friday",
+            &ctx,
+            &refs,
+        );
+        assert_eq!(multi_wd.title, "Exercise");
+        let rec_wd = multi_wd.recurrence.expect("multi-weekday parsed");
+        assert_eq!(rec_wd.frequency, RecurrenceFrequency::Weekly);
+        assert_eq!(rec_wd.days_of_week, vec![1, 3, 5]);
+
+        let monthly = parser::parse_with_references(
+            "Pay rent on the 1st day of every month",
+            &ctx,
+            &refs,
+        );
+        assert_eq!(monthly.title, "Pay rent");
+        let rec_mon = monthly.recurrence.expect("monthly parsed");
+        assert_eq!(rec_mon.frequency, RecurrenceFrequency::Monthly);
+        assert_eq!(rec_mon.day_of_month, Some(1));
+
+        let weekdays_dur = parser::parse_with_references(
+            "Study operating systems for 2 hours every weekday",
+            &ctx,
+            &refs,
+        );
+        assert_eq!(weekdays_dur.title, "Study operating systems");
+        assert_eq!(weekdays_dur.estimated_duration, Some(120));
+        let rec_wday = weekdays_dur.recurrence.expect("weekday parsed");
+        assert_eq!(rec_wday.days_of_week, vec![1, 2, 3, 4, 5]);
+
+        let yearly = parser::parse_with_references(
+            "Renew a subscription every year on December 15",
+            &ctx,
+            &refs,
+        );
+        let rec_yr = yearly.recurrence.expect("yearly parsed");
+        assert_eq!(rec_yr.frequency, RecurrenceFrequency::Yearly);
+        assert_eq!(rec_yr.month_of_year, Some(12));
+        assert_eq!(rec_yr.day_of_month, Some(15));
+
+        let bounded = parser::parse_with_references(
+            "Back up important files every 3 months for 4 times",
+            &ctx,
+            &refs,
+        );
+        let rec_bounded = bounded.recurrence.expect("bounded parsed");
+        assert_eq!(rec_bounded.frequency, RecurrenceFrequency::Monthly);
+        assert_eq!(rec_bounded.interval, 3);
+        assert_eq!(rec_bounded.end_condition, EndCondition::AfterCount);
+        assert_eq!(rec_bounded.max_occurrences, Some(4));
+
+        // End-to-end SQLite rule creation from NL parsed recurrence
+        invalidate_reference_cache();
+        let db = DatabaseState::initialize_in_memory().expect("in-memory db");
+        let parsed = preview_natural_language_task(
+            &db,
+            "Submit timesheets every Friday at 5 PM",
+            Some(ctx),
+        )
+        .expect("preview nl recurring");
+        let rec = parsed.recurrence.expect("weekly friday recurrence");
+        assert_eq!(rec.frequency, RecurrenceFrequency::Weekly);
+        assert_eq!(rec.days_of_week, vec![5]);
+        assert_eq!(parsed.due_time.as_deref(), Some("17:00"));
+
+        let created = recurrence_manager::create_recurrence_rule(
+            &db,
+            CreateRecurrenceRuleInput {
+                title_template: parsed.title,
+                description_template: parsed.description,
+                priority: parsed.priority,
+                project_id: parsed.project_id,
+                section_id: parsed.section_id,
+                due_time: parsed.due_time,
+                estimated_duration: parsed.estimated_duration,
+                is_favorite: Some(parsed.is_favorite),
+                label_ids: Some(parsed.label_ids),
+                subtasks: Some(parsed.subtasks),
+                frequency: rec.frequency,
+                interval: Some(rec.interval),
+                start_date: rec.start_date,
+                end_date: rec.end_date,
+                max_occurrences: rec.max_occurrences,
+                days_of_week: Some(rec.days_of_week),
+                day_of_month: rec.day_of_month,
+                month_of_year: rec.month_of_year,
+                week_of_month: rec.week_of_month,
+                weekday_of_month: rec.weekday_of_month,
+                monthly_policy: Some(rec.monthly_policy),
+                end_condition: Some(rec.end_condition),
+                timezone: None,
+                window_days: Some(30),
+                today_date: Some("2026-12-06".to_string()),
+            },
+        )
+        .expect("create rule from parsed task");
+
+        assert!(created.created_tasks.len() >= 4);
+        assert!(created
+            .created_tasks
+            .iter()
+            .all(|t| t.title == "Submit timesheets" && t.is_recurring));
+
+        invalidate_reference_cache();
+    }
 }

@@ -6,6 +6,7 @@ import {DetailsPanel} from '@/components/layout/DetailsPanel';
 import {GlobalSearchModal} from '@/components/navigation/GlobalSearchModal';
 import {QuickAddTask} from '@/features/tasks/components/QuickAddTask';
 import {TaskEditor} from '@/features/tasks/components/TaskEditor';
+import {RecurrenceDialogsHost} from '@/features/recurrence/components/RecurrenceDialogsHost';
 import {AddProjectModal} from '@/components/navigation/AddProjectModal';
 import {HelpModal} from '@/components/navigation/HelpModal';
 import {useKeyboardShortcuts} from '@/hooks/useKeyboardShortcuts';
@@ -17,12 +18,34 @@ export function AppShell() {
   useKeyboardShortcuts();
 
   const refreshAllViews = useTaskStore((state) => state.refreshAllViews);
+  const generateDueOccurrences = useTaskStore((state) => state.generateDueOccurrences);
   const refreshProjects = useProjectStore((state) => state.refreshProjects);
   const refreshLabels = useLabelStore((state) => state.refreshLabels);
 
   useEffect(() => {
-    void Promise.all([refreshAllViews(), refreshProjects(), refreshLabels()]);
-  }, [refreshAllViews, refreshProjects, refreshLabels]);
+    void Promise.all([
+      generateDueOccurrences(true).then(() => refreshAllViews()),
+      refreshProjects(),
+      refreshLabels(),
+    ]);
+  }, [generateDueOccurrences, refreshAllViews, refreshProjects, refreshLabels]);
+
+  useEffect(() => {
+    const handleFocus = () => {
+      void generateDueOccurrences();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void generateDueOccurrences();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [generateDueOccurrences]);
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-surface-main text-content-main">
@@ -43,6 +66,7 @@ export function AppShell() {
       <GlobalSearchModal />
       <QuickAddTask />
       <TaskEditor />
+      <RecurrenceDialogsHost />
       <AddProjectModal />
       <HelpModal />
     </div>

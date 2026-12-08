@@ -14,6 +14,9 @@ pub fn run() {
         .setup(|app| {
             let db_path = utils::paths::resolve_database_path(app.handle())?;
             let db_state = DatabaseState::initialize(&db_path)?;
+            let _ = services::recurrence::occurrence_generator::generate_due_occurrences(
+                &db_state, None, None,
+            );
             app.manage(db_state);
             Ok(())
         })
@@ -101,6 +104,21 @@ pub fn run() {
             commands::natural_language::resolve_natural_language_references,
             commands::natural_language::preview_natural_language_update,
             commands::natural_language::apply_natural_language_update,
+            commands::recurrence::create_recurrence_rule,
+            commands::recurrence::update_recurrence_rule,
+            commands::recurrence::get_recurrence_rule,
+            commands::recurrence::list_recurrence_rules,
+            commands::recurrence::preview_recurrence_dates,
+            commands::recurrence::generate_recurrence_occurrences,
+            commands::recurrence::get_series_occurrences,
+            commands::recurrence::complete_recurrence_occurrence,
+            commands::recurrence::edit_recurrence_occurrence,
+            commands::recurrence::delete_recurrence_occurrence,
+            commands::recurrence::pause_recurrence_series,
+            commands::recurrence::resume_recurrence_series,
+            commands::recurrence::stop_recurrence_series,
+            commands::recurrence::skip_recurrence_occurrence,
+            commands::recurrence::reschedule_recurrence_occurrence,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Taskora desktop application");

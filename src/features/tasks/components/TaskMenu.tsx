@@ -1,6 +1,7 @@
 import type {ReactNode} from 'react';
 import {
   Calendar,
+  CalendarClock,
   Check,
   CheckCircle2,
   Copy,
@@ -9,7 +10,9 @@ import {
   Flag,
   FolderInput,
   MoreHorizontal,
+  Repeat,
   RotateCcw,
+  SkipForward,
   Star,
   Tag,
   Trash2,
@@ -54,6 +57,9 @@ export interface TaskMenuHandlers {
   onMoveTo?: (task: Task) => void;
   onDuplicate: (task: Task) => void;
   onDelete: (task: Task) => void;
+  onSkipOccurrence?: (task: Task) => void;
+  onRescheduleOccurrence?: (task: Task) => void;
+  onEditSeries?: (task: Task) => void;
 }
 
 const PRIORITIES: TaskPriority[] = [1, 2, 3, 4];
@@ -69,6 +75,7 @@ export function TaskContextMenuWrapper({
 }) {
   const labels = useLabelStore((state) => state.labels);
   const isCompleted = task.status === 'completed';
+  const isRecurring = Boolean(task.isRecurring || task.recurrenceRuleId);
   const today = getLocalTodayYmd();
   const tomorrow = addDaysLocalYmd(1);
   const nextWeek = addDaysLocalYmd(7);
@@ -77,7 +84,7 @@ export function TaskContextMenuWrapper({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-      <ContextMenuContent className="w-52">
+      <ContextMenuContent className="w-56">
         <ContextMenuItem onSelect={() => handlers.onOpenDetails(task)}>
           <Eye className="h-4 w-4 text-content-secondary" />
           <span>Open Details</span>
@@ -90,15 +97,39 @@ export function TaskContextMenuWrapper({
           {isCompleted ? (
             <>
               <RotateCcw className="h-4 w-4 text-content-secondary" />
-              <span>Reopen Task</span>
+              <span>{isRecurring ? 'Reopen occurrence' : 'Reopen Task'}</span>
             </>
           ) : (
             <>
               <CheckCircle2 className="h-4 w-4 text-accent-secondary" />
-              <span>Complete Task</span>
+              <span>{isRecurring ? 'Complete this occurrence' : 'Complete Task'}</span>
             </>
           )}
         </ContextMenuItem>
+
+        {isRecurring && !task.deletedAt && (
+          <>
+            <ContextMenuSeparator />
+            {handlers.onRescheduleOccurrence && (
+              <ContextMenuItem onSelect={() => handlers.onRescheduleOccurrence?.(task)}>
+                <CalendarClock className="h-4 w-4 text-content-secondary" />
+                <span>Reschedule occurrence...</span>
+              </ContextMenuItem>
+            )}
+            {!isCompleted && handlers.onSkipOccurrence && (
+              <ContextMenuItem onSelect={() => handlers.onSkipOccurrence?.(task)}>
+                <SkipForward className="h-4 w-4 text-content-secondary" />
+                <span>Skip occurrence</span>
+              </ContextMenuItem>
+            )}
+            {task.recurrenceRuleId && handlers.onEditSeries && (
+              <ContextMenuItem onSelect={() => handlers.onEditSeries?.(task)}>
+                <Repeat className="h-4 w-4 text-accent-primary" />
+                <span>Edit recurrence series...</span>
+              </ContextMenuItem>
+            )}
+          </>
+        )}
 
         <ContextMenuSeparator />
 
@@ -222,7 +253,7 @@ export function TaskContextMenuWrapper({
           className="text-status-danger focus:text-status-danger"
         >
           <Trash2 className="h-4 w-4" />
-          <span>Move to Trash</span>
+          <span>{isRecurring ? 'Delete...' : 'Move to Trash'}</span>
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
@@ -232,6 +263,7 @@ export function TaskContextMenuWrapper({
 export function TaskActionsDropdown({task, handlers}: {task: Task; handlers: TaskMenuHandlers}) {
   const labels = useLabelStore((state) => state.labels);
   const isCompleted = task.status === 'completed';
+  const isRecurring = Boolean(task.isRecurring || task.recurrenceRuleId);
   const today = getLocalTodayYmd();
   const tomorrow = addDaysLocalYmd(1);
   const nextWeek = addDaysLocalYmd(7);
@@ -248,7 +280,7 @@ export function TaskActionsDropdown({task, handlers}: {task: Task; handlers: Tas
           <MoreHorizontal className="h-4 w-4" />
         </IconButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52" onClick={(e) => e.stopPropagation()}>
+      <DropdownMenuContent align="end" className="w-56" onClick={(e) => e.stopPropagation()}>
         <DropdownMenuItem onSelect={() => handlers.onOpenDetails(task)}>
           <Eye className="h-4 w-4 text-content-secondary" />
           <span>Open Details</span>
@@ -261,15 +293,39 @@ export function TaskActionsDropdown({task, handlers}: {task: Task; handlers: Tas
           {isCompleted ? (
             <>
               <RotateCcw className="h-4 w-4 text-content-secondary" />
-              <span>Reopen Task</span>
+              <span>{isRecurring ? 'Reopen occurrence' : 'Reopen Task'}</span>
             </>
           ) : (
             <>
               <CheckCircle2 className="h-4 w-4 text-accent-secondary" />
-              <span>Complete Task</span>
+              <span>{isRecurring ? 'Complete this occurrence' : 'Complete Task'}</span>
             </>
           )}
         </DropdownMenuItem>
+
+        {isRecurring && !task.deletedAt && (
+          <>
+            <DropdownMenuSeparator />
+            {handlers.onRescheduleOccurrence && (
+              <DropdownMenuItem onSelect={() => handlers.onRescheduleOccurrence?.(task)}>
+                <CalendarClock className="h-4 w-4 text-content-secondary" />
+                <span>Reschedule occurrence...</span>
+              </DropdownMenuItem>
+            )}
+            {!isCompleted && handlers.onSkipOccurrence && (
+              <DropdownMenuItem onSelect={() => handlers.onSkipOccurrence?.(task)}>
+                <SkipForward className="h-4 w-4 text-content-secondary" />
+                <span>Skip occurrence</span>
+              </DropdownMenuItem>
+            )}
+            {task.recurrenceRuleId && handlers.onEditSeries && (
+              <DropdownMenuItem onSelect={() => handlers.onEditSeries?.(task)}>
+                <Repeat className="h-4 w-4 text-accent-primary" />
+                <span>Edit recurrence series...</span>
+              </DropdownMenuItem>
+            )}
+          </>
+        )}
 
         <DropdownMenuSeparator />
 
@@ -393,7 +449,7 @@ export function TaskActionsDropdown({task, handlers}: {task: Task; handlers: Tas
           className="text-status-danger focus:text-status-danger"
         >
           <Trash2 className="h-4 w-4" />
-          <span>Move to Trash</span>
+          <span>{isRecurring ? 'Delete...' : 'Move to Trash'}</span>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

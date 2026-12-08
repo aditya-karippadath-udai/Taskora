@@ -24,6 +24,11 @@ const TASK_SELECT_COLUMNS: &str = "
     t.updated_at,
     t.completed_at,
     t.deleted_at,
+    t.recurrence_rule_id,
+    t.occurrence_date,
+    t.is_recurring,
+    (SELECT rr.rule_summary FROM recurrence_rules rr WHERE rr.id = t.recurrence_rule_id) AS recurrence_summary,
+    COALESCE((SELECT tr.is_individually_modified FROM task_recurrence tr WHERE tr.task_id = t.id), 0) AS is_recurrence_modified,
     (SELECT COUNT(*) FROM tasks c WHERE c.parent_task_id = t.id AND c.deleted_at IS NULL) AS subtask_count,
     (SELECT COUNT(*) FROM tasks c WHERE c.parent_task_id = t.id AND c.deleted_at IS NULL AND c.status = 'completed') AS completed_subtask_count
 ";
@@ -32,6 +37,8 @@ fn map_task_row(row: &Row<'_>) -> rusqlite::Result<Task> {
     let status_str: String = row.get(4)?;
     let is_fav_int: i64 = row.get(14)?;
     let is_arch_int: i64 = row.get(15)?;
+    let is_recurring_int: i64 = row.get(22)?;
+    let is_recurrence_modified_int: i64 = row.get(24)?;
 
     Ok(Task {
         id: row.get(0)?,
@@ -54,8 +61,13 @@ fn map_task_row(row: &Row<'_>) -> rusqlite::Result<Task> {
         updated_at: row.get(17)?,
         completed_at: row.get(18)?,
         deleted_at: row.get(19)?,
-        subtask_count: row.get(20)?,
-        completed_subtask_count: row.get(21)?,
+        recurrence_rule_id: row.get(20)?,
+        occurrence_date: row.get(21)?,
+        is_recurring: is_recurring_int != 0,
+        recurrence_summary: row.get(23)?,
+        is_recurrence_modified: is_recurrence_modified_int != 0,
+        subtask_count: row.get(25)?,
+        completed_subtask_count: row.get(26)?,
         labels: Vec::new(),
     })
 }
@@ -91,12 +103,14 @@ pub fn insert_task(conn: &Connection, task: &Task) -> rusqlite::Result<()> {
             id, title, description, priority, status,
             due_date, due_time, deadline, estimated_duration, actual_duration,
             parent_task_id, project_id, section_id, position,
-            is_favorite, is_archived, created_at, updated_at, completed_at, deleted_at
+            is_favorite, is_archived, created_at, updated_at, completed_at, deleted_at,
+            recurrence_rule_id, occurrence_date, is_recurring
         ) VALUES (
             ?1, ?2, ?3, ?4, ?5,
             ?6, ?7, ?8, ?9, ?10,
             ?11, ?12, ?13, ?14,
-            ?15, ?16, ?17, ?18, ?19, ?20
+            ?15, ?16, ?17, ?18, ?19, ?20,
+            ?21, ?22, ?23
         )
         ",
         params![
@@ -120,6 +134,9 @@ pub fn insert_task(conn: &Connection, task: &Task) -> rusqlite::Result<()> {
             task.updated_at,
             task.completed_at,
             task.deleted_at,
+            task.recurrence_rule_id,
+            task.occurrence_date,
+            i32::from(task.is_recurring),
         ],
     )?;
 
@@ -307,6 +324,10 @@ pub fn select_deleted_tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
         "SELECT {TASK_SELECT_COLUMNS}
          FROM tasks t
          WHERE t.deleted_at IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM task_recurrence tr
+             WHERE tr.task_id = t.id AND tr.is_skipped = 1
+           )
            AND (
              t.parent_task_id IS NULL
              OR NOT EXISTS (
@@ -395,7 +416,10 @@ pub fn update_task_record(conn: &Connection, task: &Task) -> rusqlite::Result<()
             is_archived = ?16,
             updated_at = ?17,
             completed_at = ?18,
-            deleted_at = ?19
+            deleted_at = ?19,
+            recurrence_rule_id = ?20,
+            occurrence_date = ?21,
+            is_recurring = ?22
         WHERE id = ?1
         ",
         params![
@@ -418,6 +442,9 @@ pub fn update_task_record(conn: &Connection, task: &Task) -> rusqlite::Result<()
             task.updated_at,
             task.completed_at,
             task.deleted_at,
+            task.recurrence_rule_id,
+            task.occurrence_date,
+            i32::from(task.is_recurring),
         ],
     )?;
 

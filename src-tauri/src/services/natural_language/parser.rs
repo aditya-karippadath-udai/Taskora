@@ -11,6 +11,7 @@ use crate::services::natural_language::{
     date_parser, duration_parser, label_parser, priority_parser, project_parser, time_parser,
     title_extractor,
 };
+use crate::services::recurrence::rule_parser;
 
 #[derive(Debug, Clone)]
 pub struct ReferenceSnapshot {
@@ -130,7 +131,7 @@ pub fn parse_with_references(
             estimated_duration: None,
             is_favorite: false,
             subtasks: Vec::new(),
-            confidence: build_confidence(0.0, None, None, None, None, None, None, None, None, None),
+            confidence: build_confidence(0.0, None, None, None, None, None, None, None, None, None, None),
             warnings: vec!["Enter a task sentence to parse.".to_string()],
             unresolved_expressions: Vec::new(),
             project_candidates: Vec::new(),
@@ -148,6 +149,7 @@ pub fn parse_with_references(
                     .map(|s| s.name.clone())
             }),
             resolved_labels: Vec::new(),
+            recurrence: None,
         };
     }
 
@@ -217,6 +219,16 @@ pub fn parse_with_references(
         consumed_ranges.push(tm.range.clone());
     }
 
+    // 7b. Recurrence (runs BEFORE single-date parser so "every Monday" / "until Dec 31" aren't stolen)
+    let recurrence_res = rule_parser::parse_recurrence_phrase(input, ref_date, None).filter(|res| {
+        !res.consumed_ranges
+            .iter()
+            .any(|r| consumed_ranges.iter().any(|b| ranges_overlap(b, r)))
+    });
+    if let Some(ref rec) = recurrence_res {
+        consumed_ranges.extend(rec.consumed_ranges.clone());
+    }
+
     // 8. Dates (relative, weekday, calendar, date ranges)
     let date_res = date_parser::parse_dates(input, ref_date, date_order, &consumed_ranges);
     warnings.extend(date_res.warnings);
@@ -232,20 +244,30 @@ pub fn parse_with_references(
     // 9. Extract clean title from unconsumed spans
     let (title, title_conf) = title_extractor::extract_title(input, &consumed_ranges);
 
+    let mut parsed_recurrence = recurrence_res.map(|r| r.recurrence);
+    if let (Some(ref mut rec), Some(ref explicit_due)) = (&mut parsed_recurrence, &date_res.due_date) {
+        rec.start_date = explicit_due.value.clone();
+    }
+
     let resolved_due_date = date_res
         .due_date
         .as_ref()
         .map(|m| m.value.clone())
         .or(time_res.inferred_date_from_offset)
+        .or_else(|| parsed_recurrence.as_ref().map(|r| r.start_date.clone()))
         .or_else(|| ctx.default_due_date.clone());
 
     let due_date_conf = date_res.due_date.as_ref().map(|m| m.confidence).or_else(|| {
-        if resolved_due_date.is_some() && ctx.default_due_date.is_some() {
-            Some(1.0)
+        if resolved_due_date.is_some()
+            && (ctx.default_due_date.is_some() || parsed_recurrence.is_some())
+        {
+            Some(0.95)
         } else {
             None
         }
     });
+
+    let recurrence_conf = parsed_recurrence.as_ref().map(|r| r.confidence);
 
     let confidence = build_confidence(
         title_conf,
@@ -258,6 +280,7 @@ pub fn parse_with_references(
         label_res.confidence,
         duration_match.as_ref().map(|m| m.confidence),
         favorite_match.as_ref().map(|m| m.confidence),
+        recurrence_conf,
     );
 
     ParsedTask {
@@ -282,6 +305,7 @@ pub fn parse_with_references(
         resolved_project_name: proj_res.resolved_project_name,
         resolved_section_name: proj_res.resolved_section_name,
         resolved_labels: label_res.resolved_labels,
+        recurrence: parsed_recurrence,
     }
 }
 

@@ -3,6 +3,18 @@ import {taskService} from '@/features/tasks/services/taskService';
 import {naturalLanguageService} from '@/features/tasks/services/naturalLanguageService';
 import type {ApplyNaturalLanguageUpdateInput} from '@/features/tasks/types/parsedTask';
 import {workspaceService} from '@/features/workspace/services/workspaceService';
+import {recurrenceService} from '@/features/recurrence/services/recurrenceService';
+import {useRecurrenceStore} from '@/features/recurrence/stores/recurrenceStore';
+import type {
+  CreateRecurrenceRuleInput,
+  CreateRecurrenceRuleResponse,
+  DeleteOccurrenceInput,
+  EditOccurrenceInput,
+  GenerationResult,
+  RecurrenceRule,
+  RescheduleOccurrenceInput,
+  UpdateRecurrenceRuleInput,
+} from '@/features/recurrence/types/recurrence';
 import type {
   BulkUpdateTasksInput,
   CompletedDateGroup,
@@ -102,6 +114,20 @@ interface TaskStoreState {
   updateSubtask: (input: UpdateSubtaskInput) => Promise<Task>;
   reorderTasks: (taskIds: string[], parentTaskId?: string | null) => Promise<void>;
   searchTasks: (query: string) => Promise<SearchTasksResponse>;
+
+  createRecurrenceRule: (input: CreateRecurrenceRuleInput) => Promise<CreateRecurrenceRuleResponse>;
+  updateRecurrenceRule: (input: UpdateRecurrenceRuleInput) => Promise<RecurrenceRule>;
+  editRecurringOccurrence: (input: EditOccurrenceInput) => Promise<Task>;
+  deleteRecurringOccurrence: (input: DeleteOccurrenceInput) => Promise<void>;
+  skipRecurringOccurrence: (taskId: string) => Promise<void>;
+  rescheduleRecurringOccurrence: (input: RescheduleOccurrenceInput) => Promise<Task>;
+  pauseRecurrenceSeries: (ruleId: string) => Promise<RecurrenceRule>;
+  resumeRecurrenceSeries: (ruleId: string) => Promise<RecurrenceRule>;
+  stopRecurrenceSeries: (
+    ruleId: string,
+    deleteFutureUncompleted?: boolean,
+  ) => Promise<RecurrenceRule>;
+  generateDueOccurrences: (force?: boolean) => Promise<GenerationResult | null>;
 }
 
 function getErrorMessage(error: unknown): string {
@@ -225,6 +251,11 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
             await Promise.all([
               get().loadSubtasks(freshSelected.id),
               get().loadTaskActivity(freshSelected.id),
+              freshSelected.recurrenceRuleId
+                ? useRecurrenceStore
+                    .getState()
+                    .loadSeriesOccurrences(freshSelected.recurrenceRuleId)
+                : Promise.resolve(),
             ]);
           }
         } catch {
@@ -359,7 +390,15 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
   },
 
   completeTask: async (id) => {
-    const completed = await taskService.completeTask(id);
+    const existing =
+      get().allTasks.find((t) => t.id === id) ?? (await taskService.getTask(id).catch(() => null));
+    const isRecurring = Boolean(existing?.isRecurring || existing?.recurrenceRuleId);
+    const completed = isRecurring
+      ? await recurrenceService.completeOccurrence(id)
+      : await taskService.completeTask(id);
+    if (isRecurring) {
+      await useRecurrenceStore.getState().refreshRules(true);
+    }
     await get().refreshAllViews();
     if (completed.parentTaskId) {
       await get().loadSubtasks(completed.parentTaskId);
@@ -453,5 +492,112 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
 
   searchTasks: async (query) => {
     return taskService.searchTasks(query);
+  },
+
+  createRecurrenceRule: async (input) => {
+    const res = await recurrenceService.createRecurrenceRule(input);
+    await useRecurrenceStore.getState().refreshRules(true);
+    await get().refreshAllViews();
+    await syncLoadedProjectsAndLabels([res.rule.projectId]);
+    return res;
+  },
+
+  updateRecurrenceRule: async (input) => {
+    const prev = useRecurrenceStore.getState().rulesById[input.id];
+    const updated = await useRecurrenceStore.getState().updateRule(input);
+    await get().refreshAllViews();
+    await syncLoadedProjectsAndLabels([prev?.projectId, updated.projectId]);
+    return updated;
+  },
+
+  editRecurringOccurrence: async (input) => {
+    const prev = await taskService.getTask(input.taskId).catch(() => null);
+    const updated = await recurrenceService.editOccurrence(input);
+    await useRecurrenceStore.getState().refreshRules(true);
+    if (
+      updated.recurrenceRuleId &&
+      useRecurrenceStore.getState().seriesByRuleId[updated.recurrenceRuleId]
+    ) {
+      await useRecurrenceStore.getState().loadSeriesOccurrences(updated.recurrenceRuleId);
+    }
+    await get().refreshAllViews();
+    await get().loadTaskActivity(updated.id);
+    await syncLoadedProjectsAndLabels([prev?.projectId, updated.projectId]);
+    return updated;
+  },
+
+  deleteRecurringOccurrence: async (input) => {
+    const existing = await taskService.getTask(input.taskId).catch(() => null);
+    await recurrenceService.deleteOccurrence(input);
+    await useRecurrenceStore.getState().refreshRules(true);
+    if (
+      existing?.recurrenceRuleId &&
+      useRecurrenceStore.getState().seriesByRuleId[existing.recurrenceRuleId]
+    ) {
+      await useRecurrenceStore
+        .getState()
+        .loadSeriesOccurrences(existing.recurrenceRuleId)
+        .catch(() => undefined);
+    }
+    await get().refreshAllViews();
+    await syncLoadedProjectsAndLabels([existing?.projectId]);
+  },
+
+  skipRecurringOccurrence: async (taskId) => {
+    const existing = await taskService.getTask(taskId).catch(() => null);
+    await recurrenceService.skipOccurrence(taskId);
+    await useRecurrenceStore.getState().refreshRules(true);
+    if (
+      existing?.recurrenceRuleId &&
+      useRecurrenceStore.getState().seriesByRuleId[existing.recurrenceRuleId]
+    ) {
+      await useRecurrenceStore.getState().loadSeriesOccurrences(existing.recurrenceRuleId);
+    }
+    await get().refreshAllViews();
+    await syncLoadedProjectsAndLabels([existing?.projectId]);
+  },
+
+  rescheduleRecurringOccurrence: async (input) => {
+    const updated = await recurrenceService.rescheduleOccurrence(input);
+    await useRecurrenceStore.getState().refreshRules(true);
+    if (
+      updated.recurrenceRuleId &&
+      useRecurrenceStore.getState().seriesByRuleId[updated.recurrenceRuleId]
+    ) {
+      await useRecurrenceStore.getState().loadSeriesOccurrences(updated.recurrenceRuleId);
+    }
+    await get().refreshAllViews();
+    await get().loadTaskActivity(updated.id);
+    await syncLoadedProjectsAndLabels([updated.projectId]);
+    return updated;
+  },
+
+  pauseRecurrenceSeries: async (ruleId) => {
+    const updated = await useRecurrenceStore.getState().pauseSeries(ruleId);
+    await get().refreshAllViews();
+    return updated;
+  },
+
+  resumeRecurrenceSeries: async (ruleId) => {
+    const updated = await useRecurrenceStore.getState().resumeSeries(ruleId);
+    await get().refreshAllViews();
+    await syncLoadedProjectsAndLabels([updated.projectId]);
+    return updated;
+  },
+
+  stopRecurrenceSeries: async (ruleId, deleteFutureUncompleted = false) => {
+    const updated = await useRecurrenceStore.getState().stopSeries(ruleId, deleteFutureUncompleted);
+    await get().refreshAllViews();
+    await syncLoadedProjectsAndLabels([updated.projectId]);
+    return updated;
+  },
+
+  generateDueOccurrences: async (force = false) => {
+    const result = await useRecurrenceStore.getState().generateDueOccurrences(force);
+    if (result && result.occurrencesCreated > 0) {
+      await get().refreshAllViews();
+      await syncLoadedProjectsAndLabels([]);
+    }
+    return result;
   },
 }));

@@ -13,6 +13,9 @@ export function useTaskActions() {
 
   const openTaskPanel = useDetailsPanelStore((state) => state.openTaskPanel);
   const openTaskEditor = useUIStore((state) => state.openTaskEditor);
+  const openRecurringDeleteDialog = useUIStore((state) => state.openRecurringDeleteDialog);
+  const openRescheduleOccurrence = useUIStore((state) => state.openRescheduleOccurrence);
+  const openEditRecurrenceSeries = useUIStore((state) => state.openEditRecurrenceSeries);
   const setFocusedTaskId = useSelectionStore((state) => state.setFocusedTaskId);
 
   const completeTask = useTaskStore((state) => state.completeTask);
@@ -20,6 +23,7 @@ export function useTaskActions() {
   const updateTask = useTaskStore((state) => state.updateTask);
   const deleteTask = useTaskStore((state) => state.deleteTask);
   const duplicateTask = useTaskStore((state) => state.duplicateTask);
+  const skipRecurringOccurrence = useTaskStore((state) => state.skipRecurringOccurrence);
   const loadSubtasks = useTaskStore((state) => state.loadSubtasks);
   const loadTaskActivity = useTaskStore((state) => state.loadTaskActivity);
 
@@ -105,6 +109,15 @@ export function useTaskActions() {
     }
   };
 
+  const handleSkipOccurrence = async (task: Task) => {
+    try {
+      await skipRecurringOccurrence(task.id);
+      toast.success(`Skipped occurrence "${task.title}"`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to skip occurrence.');
+    }
+  };
+
   const menuHandlers: TaskMenuHandlers = {
     onOpenDetails: handleSelectTask,
     onEdit: (task) => openTaskEditor(task),
@@ -115,7 +128,20 @@ export function useTaskActions() {
     onChangeDueDate: (task, dueDate) => void handleDueDateChange(task, dueDate),
     onToggleLabel: (task, labelId) => void handleToggleLabel(task, labelId),
     onDuplicate: (task) => void handleDuplicate(task),
-    onDelete: (task) => setDeleteTarget(task),
+    onDelete: (task) => {
+      if (task.isRecurring || task.recurrenceRuleId) {
+        openRecurringDeleteDialog(task);
+      } else {
+        setDeleteTarget(task);
+      }
+    },
+    onSkipOccurrence: (task) => void handleSkipOccurrence(task),
+    onRescheduleOccurrence: (task) => openRescheduleOccurrence(task),
+    onEditSeries: (task) => {
+      if (task.recurrenceRuleId) {
+        openEditRecurrenceSeries(task.recurrenceRuleId);
+      }
+    },
   };
 
   return {

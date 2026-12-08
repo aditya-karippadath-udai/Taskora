@@ -3,7 +3,9 @@ import {useNavigate} from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
+  CalendarClock,
   CalendarDays,
+  CheckCircle2,
   Clock,
   Copy,
   Edit3,
@@ -13,8 +15,13 @@ import {
   Hourglass,
   Inbox,
   Layers,
+  PauseCircle,
+  PlayCircle,
+  Repeat,
+  SkipForward,
   Sparkles,
   Star,
+  StopCircle,
   Tag,
   Target,
   Trash2,
@@ -46,6 +53,8 @@ import type {
   NaturalLanguageUpdatePreview,
 } from '@/features/tasks/types/parsedTask';
 import {naturalLanguageService} from '@/features/tasks/services/naturalLanguageService';
+import {StopSeriesDialog} from '@/features/recurrence/components/RecurringActionScopeDialog';
+import {useRecurrenceStore} from '@/features/recurrence/stores/recurrenceStore';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useUIStore} from '@/stores/uiStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
@@ -70,10 +79,14 @@ export function TaskDetails({task}: {task: Task}) {
   const [nlPreview, setNlPreview] = useState<NaturalLanguageUpdatePreview | null>(null);
   const [isPreviewingNl, setIsPreviewingNl] = useState(false);
   const [isApplyingNl, setIsApplyingNl] = useState(false);
+  const [stopSeriesOpen, setStopSeriesOpen] = useState(false);
 
   const projects = useProjectStore((state) => state.projects);
   const assignLabelToTask = useLabelStore((state) => state.assignLabelToTask);
   const removeLabelFromTask = useLabelStore((state) => state.removeLabelFromTask);
+
+  const seriesByRuleId = useRecurrenceStore((state) => state.seriesByRuleId);
+  const loadSeriesOccurrences = useRecurrenceStore((state) => state.loadSeriesOccurrences);
 
   const activityByTask = useTaskStore((state) => state.activityByTask);
   const loadTaskActivity = useTaskStore((state) => state.loadTaskActivity);
@@ -86,8 +99,15 @@ export function TaskDetails({task}: {task: Task}) {
   const reopenTask = useTaskStore((state) => state.reopenTask);
   const duplicateTask = useTaskStore((state) => state.duplicateTask);
   const deleteTask = useTaskStore((state) => state.deleteTask);
+  const skipRecurringOccurrence = useTaskStore((state) => state.skipRecurringOccurrence);
+  const pauseRecurrenceSeries = useTaskStore((state) => state.pauseRecurrenceSeries);
+  const resumeRecurrenceSeries = useTaskStore((state) => state.resumeRecurrenceSeries);
+  const stopRecurrenceSeries = useTaskStore((state) => state.stopRecurrenceSeries);
 
   const openTaskEditor = useUIStore((state) => state.openTaskEditor);
+  const openRecurringDeleteDialog = useUIStore((state) => state.openRecurringDeleteDialog);
+  const openRescheduleOccurrence = useUIStore((state) => state.openRescheduleOccurrence);
+  const openEditRecurrenceSeries = useUIStore((state) => state.openEditRecurrenceSeries);
   const openTaskPanel = useDetailsPanelStore((state) => state.openTaskPanel);
 
   useEffect(() => {
@@ -97,7 +117,17 @@ export function TaskDetails({task}: {task: Task}) {
     setNlPreview(null);
     void loadSubtasks(task.id);
     void loadTaskActivity(task.id);
-  }, [task.id, task.title, loadSubtasks, loadTaskActivity]);
+    if (task.recurrenceRuleId) {
+      void loadSeriesOccurrences(task.recurrenceRuleId);
+    }
+  }, [
+    task.id,
+    task.title,
+    task.recurrenceRuleId,
+    loadSubtasks,
+    loadTaskActivity,
+    loadSeriesOccurrences,
+  ]);
 
   useEffect(() => {
     if (!task.projectId) {
@@ -119,6 +149,8 @@ export function TaskDetails({task}: {task: Task}) {
   const isCompleted = task.status === 'completed';
   const overdue = isTaskOverdue(task);
   const currentLabelIds = task.labels.map((l) => l.id);
+  const isRecurring = Boolean(task.isRecurring || task.recurrenceRuleId);
+  const series = task.recurrenceRuleId ? seriesByRuleId[task.recurrenceRuleId] : undefined;
 
   const handleSaveTitle = async () => {
     const trimmed = titleDraft.trim();
@@ -375,10 +407,16 @@ export function TaskDetails({task}: {task: Task}) {
           size="sm"
           variant="ghost"
           className="text-status-danger hover:text-status-danger"
-          onClick={() => setConfirmDeleteOpen(true)}
+          onClick={() => {
+            if (isRecurring) {
+              openRecurringDeleteDialog(task);
+            } else {
+              setConfirmDeleteOpen(true);
+            }
+          }}
         >
           <Trash2 className="h-3.5 w-3.5" />
-          Trash
+          {isRecurring ? 'Delete' : 'Trash'}
         </Button>
       </div>
 
@@ -736,6 +774,254 @@ export function TaskDetails({task}: {task: Task}) {
         <SubtaskList parentTask={task} />
       </div>
 
+      {/* Recurrence Series */}
+      {task.recurrenceRuleId && (
+        <div className="rounded-lg border border-border-default bg-surface-card p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-content-main">
+              <Repeat className="h-3.5 w-3.5 text-accent-primary" />
+              <span>Recurrence Series</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {task.isRecurrenceModified && (
+                <span className="rounded border border-status-warning/40 bg-status-warning-subtle/60 px-1.5 py-0.5 text-[10px] font-medium text-content-main">
+                  Modified
+                </span>
+              )}
+              <span
+                className={cn(
+                  'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                  series?.rule.status === 'active'
+                    ? 'bg-accent-secondary-subtle text-accent-secondary'
+                    : series?.rule.status === 'paused'
+                      ? 'bg-status-warning-subtle text-status-warning'
+                      : 'bg-surface-secondary text-content-secondary',
+                )}
+              >
+                {series?.rule.status ?? 'active'}
+              </span>
+            </div>
+          </div>
+
+          <p className="text-xs text-content-secondary">
+            {series?.rule.ruleSummary ?? task.recurrenceSummary ?? 'Recurring schedule'}
+          </p>
+
+          {series && series.overdueCount > 0 && (
+            <div className="flex items-center gap-2 rounded-md border border-status-danger/35 bg-status-danger-subtle/50 px-2.5 py-1.5 text-[11px] text-status-danger">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {series.overdueCount}{' '}
+                {series.overdueCount === 1 ? 'overdue occurrence' : 'overdue occurrences'} in this
+                series
+              </span>
+            </div>
+          )}
+
+          {series && (
+            <div className="grid grid-cols-2 gap-2 rounded-md border border-border-subtle bg-surface-secondary/35 p-2.5 text-[11px] sm:grid-cols-4">
+              <div>
+                <div className="text-content-muted">Completed</div>
+                <div className="font-mono font-semibold text-content-main tabular-nums">
+                  {series.completedCount}
+                </div>
+              </div>
+              <div>
+                <div className="text-content-muted">Remaining</div>
+                <div className="font-mono font-semibold text-content-main tabular-nums">
+                  {series.remainingCount ?? 'Ongoing'}
+                </div>
+              </div>
+              <div>
+                <div className="text-content-muted">Previous</div>
+                <div className="font-mono font-medium text-content-main tabular-nums">
+                  {series.previousOccurrenceDate ?? '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-content-muted">Next</div>
+                <div className="font-mono font-medium text-content-main tabular-nums">
+                  {series.nextOccurrenceDate ?? '—'}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="h-7 text-xs"
+              onClick={() => openEditRecurrenceSeries(task.recurrenceRuleId!)}
+            >
+              <Edit3 className="h-3 w-3" />
+              Edit Series
+            </Button>
+
+            {!isCompleted && !task.deletedAt && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 text-xs"
+                  onClick={() => openRescheduleOccurrence(task)}
+                >
+                  <CalendarClock className="h-3 w-3" />
+                  Reschedule
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 text-xs"
+                  onClick={() => {
+                    void skipRecurringOccurrence(task.id)
+                      .then(() => toast.success(`Skipped occurrence "${task.title}"`))
+                      .catch((err) =>
+                        toast.error(err instanceof Error ? err.message : 'Unable to skip.'),
+                      );
+                  }}
+                >
+                  <SkipForward className="h-3 w-3" />
+                  Skip
+                </Button>
+              </>
+            )}
+
+            {series?.rule.status === 'active' && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="h-7 text-xs"
+                onClick={() => {
+                  void pauseRecurrenceSeries(series.rule.id)
+                    .then(() => toast.success('Paused recurrence series'))
+                    .catch((err) =>
+                      toast.error(err instanceof Error ? err.message : 'Unable to pause series.'),
+                    );
+                }}
+              >
+                <PauseCircle className="h-3 w-3" />
+                Pause
+              </Button>
+            )}
+
+            {series?.rule.status === 'paused' && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="h-7 text-xs"
+                onClick={() => {
+                  void resumeRecurrenceSeries(series.rule.id)
+                    .then(() => toast.success('Resumed recurrence series'))
+                    .catch((err) =>
+                      toast.error(err instanceof Error ? err.message : 'Unable to resume series.'),
+                    );
+                }}
+              >
+                <PlayCircle className="h-3 w-3" />
+                Resume
+              </Button>
+            )}
+
+            {series && (series.rule.status === 'active' || series.rule.status === 'paused') && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 text-xs text-status-danger hover:text-status-danger"
+                onClick={() => setStopSeriesOpen(true)}
+              >
+                <StopCircle className="h-3 w-3" />
+                Stop
+              </Button>
+            )}
+          </div>
+
+          {series && series.occurrences.length > 0 && (
+            <div className="space-y-1.5 border-t border-border-subtle pt-2.5">
+              <div className="flex items-center justify-between text-[11px] font-medium text-content-secondary">
+                <span>Occurrences</span>
+                <span className="font-mono text-content-muted tabular-nums">
+                  {series.occurrences.length} of {series.totalCount}
+                </span>
+              </div>
+              <ul className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
+                {series.occurrences.slice(0, 12).map((occ) => (
+                  <li
+                    key={occ.taskId}
+                    className={cn(
+                      'flex items-center justify-between gap-2 rounded border px-2 py-1.5 text-xs',
+                      occ.taskId === task.id
+                        ? 'border-accent-primary/50 bg-accent-primary-subtle/25'
+                        : 'border-border-subtle bg-surface-secondary/25',
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      {occ.status === 'completed' ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-accent-secondary" />
+                      ) : occ.status === 'skipped' ? (
+                        <SkipForward className="h-3.5 w-3.5 shrink-0 text-content-muted" />
+                      ) : (
+                        <CalendarDays
+                          className={cn(
+                            'h-3.5 w-3.5 shrink-0',
+                            occ.isOverdue ? 'text-status-danger' : 'text-content-muted',
+                          )}
+                        />
+                      )}
+                      <span className="font-mono text-[11px] text-content-main tabular-nums shrink-0">
+                        {occ.dueDate ?? occ.scheduledOccurrenceDate}
+                      </span>
+                      <span
+                        className={cn(
+                          'truncate text-[11px]',
+                          occ.status === 'completed' || occ.status === 'skipped'
+                            ? 'line-through text-content-muted'
+                            : occ.isOverdue
+                              ? 'text-status-danger font-medium'
+                              : 'text-content-secondary',
+                        )}
+                      >
+                        {occ.status === 'skipped'
+                          ? 'Skipped'
+                          : occ.isOverdue
+                            ? 'Overdue'
+                            : occ.status === 'completed'
+                              ? 'Completed'
+                              : 'Scheduled'}
+                      </span>
+                    </div>
+
+                    {occ.status === 'todo' && !occ.deletedAt && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <IconButton
+                          label="Skip occurrence"
+                          size="sm"
+                          onClick={() => {
+                            void skipRecurringOccurrence(occ.taskId)
+                              .then(() => toast.success('Skipped occurrence'))
+                              .catch((err) =>
+                                toast.error(err instanceof Error ? err.message : 'Unable to skip.'),
+                              );
+                          }}
+                        >
+                          <SkipForward className="h-3 w-3" />
+                        </IconButton>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Audit Timestamps */}
       <div className="space-y-1.5 rounded-lg border border-border-subtle bg-surface-secondary/40 px-3.5 py-3 text-xs text-content-muted">
         <div className="flex items-center justify-between gap-2">
@@ -786,6 +1072,24 @@ export function TaskDetails({task}: {task: Task}) {
         variant="danger"
         onConfirm={() => void handleDelete()}
       />
+
+      {task.recurrenceRuleId && (
+        <StopSeriesDialog
+          open={stopSeriesOpen}
+          onOpenChange={setStopSeriesOpen}
+          ruleSummary={series?.rule.ruleSummary ?? task.recurrenceSummary}
+          onConfirm={async (deleteFutureUncompleted) => {
+            try {
+              await stopRecurrenceSeries(task.recurrenceRuleId!, deleteFutureUncompleted);
+              toast.success('Stopped recurrence series');
+            } catch (error) {
+              toast.error(
+                error instanceof Error ? error.message : 'Unable to stop recurrence series.',
+              );
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

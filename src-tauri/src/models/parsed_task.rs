@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::models::recurrence::ParsedRecurrence;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum DateOrder {
@@ -33,6 +35,8 @@ pub struct ParsedConfidence {
     pub labels: Option<f32>,
     pub duration: Option<f32>,
     pub favorite: Option<f32>,
+    #[serde(default)]
+    pub recurrence: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -84,6 +88,8 @@ pub struct ParsedTask {
     pub resolved_project_name: Option<String>,
     pub resolved_section_name: Option<String>,
     pub resolved_labels: Vec<LabelCandidate>,
+    #[serde(default)]
+    pub recurrence: Option<ParsedRecurrence>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

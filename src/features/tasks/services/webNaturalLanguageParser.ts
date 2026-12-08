@@ -13,6 +13,7 @@ import type {
   ProjectCandidate,
   SectionCandidate,
 } from '@/features/tasks/types/parsedTask';
+import {parseRecurrencePhraseInWeb} from '@/features/recurrence/services/recurrenceRuleParser';
 import {getLocalTodayYmd} from '@/features/tasks/utils/taskValidation';
 import {webTaskStorage} from '@/features/tasks/services/webTaskStorage';
 import {readLabels, readProjects, readSections} from '@/services/webStorageCore';
@@ -1419,6 +1420,7 @@ export function parseTaskInWeb(input: string, context: ParseContextInput = {}): 
         labels: null,
         duration: null,
         favorite: null,
+        recurrence: null,
       },
       warnings: ['Enter a task sentence to parse.'],
       unresolvedExpressions: [],
@@ -1431,6 +1433,7 @@ export function parseTaskInWeb(input: string, context: ParseContextInput = {}): 
         ? (refs.sections.find((s) => s.id === context.defaultSectionId)?.name ?? null)
         : null,
       resolvedLabels: [],
+      recurrence: null,
     };
   }
 
@@ -1496,6 +1499,16 @@ export function parseTaskInWeb(input: string, context: ParseContextInput = {}): 
   unresolvedExpressions.push(...timeRes.unresolvedExpressions);
   if (timeRes.dueTime) consumedRanges.push(timeRes.dueTime.range);
 
+  // Recurrence runs BEFORE single-date parser so "every Monday" / "until Dec 31" aren't stolen
+  const rawRecurrence = parseRecurrencePhraseInWeb(input, refDate, null);
+  const recRes =
+    rawRecurrence && !rawRecurrence.consumedRanges.some((r) => isBlocked(r, consumedRanges))
+      ? rawRecurrence
+      : null;
+  if (recRes) {
+    consumedRanges.push(...recRes.consumedRanges);
+  }
+
   const dateRes = parseDates(input, refDate, dateOrder, consumedRanges);
   warnings.push(...dateRes.warnings);
   unresolvedExpressions.push(...dateRes.unresolvedExpressions);
@@ -1506,13 +1519,23 @@ export function parseTaskInWeb(input: string, context: ParseContextInput = {}): 
   }
 
   const titleRes = extractTitle(input, consumedRanges);
+  const parsedRecurrence = recRes ? {...recRes.recurrence} : null;
+  if (parsedRecurrence && dateRes.dueDate) {
+    parsedRecurrence.startDate = dateRes.dueDate.value;
+  }
+
   const resolvedDueDate =
-    dateRes.dueDate?.value ?? timeRes.inferredDateFromOffset ?? context.defaultDueDate ?? null;
+    dateRes.dueDate?.value ??
+    timeRes.inferredDateFromOffset ??
+    parsedRecurrence?.startDate ??
+    context.defaultDueDate ??
+    null;
 
   const confidence: ParsedConfidence = {
     title: titleRes.confidence,
     dueDate:
-      dateRes.dueDate?.confidence ?? (resolvedDueDate && context.defaultDueDate ? 1.0 : null),
+      dateRes.dueDate?.confidence ??
+      (resolvedDueDate && (context.defaultDueDate || parsedRecurrence) ? 0.95 : null),
     dueTime: timeRes.dueTime?.confidence ?? null,
     deadline: dateRes.deadline?.confidence ?? null,
     priority: prioMatch?.confidence ?? null,
@@ -1521,6 +1544,7 @@ export function parseTaskInWeb(input: string, context: ParseContextInput = {}): 
     labels: labelRes.confidence,
     duration: durMatch?.confidence ?? null,
     favorite: favMatch?.confidence ?? null,
+    recurrence: parsedRecurrence?.confidence ?? null,
   };
 
   return {
@@ -1545,6 +1569,7 @@ export function parseTaskInWeb(input: string, context: ParseContextInput = {}): 
     resolvedProjectName: projRes.resolvedProjectName,
     resolvedSectionName: projRes.resolvedSectionName,
     resolvedLabels: labelRes.resolvedLabels,
+    recurrence: parsedRecurrence,
   };
 }
 

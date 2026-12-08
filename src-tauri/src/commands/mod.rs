@@ -3,6 +3,7 @@ pub mod health;
 pub mod label_commands;
 pub mod natural_language;
 pub mod project_commands;
+pub mod recurrence;
 pub mod section_commands;
 pub mod task_commands;
 pub mod template_commands;

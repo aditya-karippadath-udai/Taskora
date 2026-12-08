@@ -20,6 +20,9 @@ interface UIState {
   isHelpOpen: boolean;
   isShortcutsOpen: boolean;
   compactMode: boolean;
+  recurringDeleteTarget: Task | null;
+  rescheduleTarget: Task | null;
+  editSeriesRuleId: string | null;
   openQuickAdd: (
     defaultDueDate?: string | null,
     defaultProjectId?: string | null,
@@ -45,6 +48,12 @@ interface UIState {
   closeShortcuts: () => void;
   closeAllOverlays: () => void;
   setCompactMode: (compact: boolean) => void;
+  openRecurringDeleteDialog: (task: Task) => void;
+  closeRecurringDeleteDialog: () => void;
+  openRescheduleOccurrence: (task: Task) => void;
+  closeRescheduleOccurrence: () => void;
+  openEditRecurrenceSeries: (ruleId: string) => void;
+  closeEditRecurrenceSeries: () => void;
 }
 
 export const useUIStore = create<UIState>()(
@@ -66,6 +75,9 @@ export const useUIStore = create<UIState>()(
       isHelpOpen: false,
       isShortcutsOpen: false,
       compactMode: false,
+      recurringDeleteTarget: null,
+      rescheduleTarget: null,
+      editSeriesRuleId: null,
       openQuickAdd: (
         defaultDueDate = null,
         defaultProjectId = null,
@@ -141,8 +153,17 @@ export const useUIStore = create<UIState>()(
           projectModalInitialTab: 'custom',
           isHelpOpen: false,
           isShortcutsOpen: false,
+          recurringDeleteTarget: null,
+          rescheduleTarget: null,
+          editSeriesRuleId: null,
         }),
       setCompactMode: (compactMode) => set({compactMode}),
+      openRecurringDeleteDialog: (task) => set({recurringDeleteTarget: task}),
+      closeRecurringDeleteDialog: () => set({recurringDeleteTarget: null}),
+      openRescheduleOccurrence: (task) => set({rescheduleTarget: task}),
+      closeRescheduleOccurrence: () => set({rescheduleTarget: null}),
+      openEditRecurrenceSeries: (ruleId) => set({editSeriesRuleId: ruleId}),
+      closeEditRecurrenceSeries: () => set({editSeriesRuleId: null}),
     }),
     {
       name: 'taskora-ui-preferences',

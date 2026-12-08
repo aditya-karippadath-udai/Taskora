@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import {AlertTriangle, Inbox, Plus, Sparkles, Star, Trash2} from 'lucide-react';
+import {AlertTriangle, Inbox, Plus, Repeat, Sparkles, Star, Trash2} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
@@ -12,9 +12,18 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {LabelMultiSelect} from '@/features/labels/components/LabelMultiSelect';
+import {
+  RecurrenceConfigPanel,
+  createDefaultRecurrenceDraft,
+  recurrenceDraftFromParsed,
+  type RecurrenceDraft,
+} from '@/features/recurrence/components/RecurrenceConfigPanel';
+import {previewRecurrenceInWeb} from '@/features/recurrence/services/recurrenceDateCalculator';
+import type {CreateRecurrenceRuleInput} from '@/features/recurrence/types/recurrence';
 import {projectService} from '@/features/projects/services/projectService';
 import type {Section} from '@/features/projects/types/project';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
+import {useUIStore} from '@/stores/uiStore';
 import type {
   CreateTaskInput,
   Task,
@@ -22,6 +31,7 @@ import type {
   UpdateTaskInput,
 } from '@/features/tasks/types/task';
 import {
+  getLocalTodayYmd,
   validateDateString,
   validateDuration,
   validateTaskTitle,
@@ -39,6 +49,7 @@ export interface TaskFormProps {
   defaultProjectId?: string | null;
   defaultSectionId?: string | null;
   onSaveCreate: (input: CreateTaskInput) => Promise<void>;
+  onSaveCreateRecurring?: (input: CreateRecurrenceRuleInput) => Promise<void>;
   onSaveUpdate: (input: UpdateTaskInput) => Promise<void>;
   onCancel: () => void;
 }
@@ -49,11 +60,13 @@ export function TaskForm({
   defaultProjectId = null,
   defaultSectionId = null,
   onSaveCreate,
+  onSaveCreateRecurring,
   onSaveUpdate,
   onCancel,
 }: TaskFormProps) {
   const isEditing = Boolean(initialTask);
   const projects = useProjectStore((state) => state.projects);
+  const openEditRecurrenceSeries = useUIStore((state) => state.openEditRecurrenceSeries);
 
   const [title, setTitle] = useState(initialTask?.title ?? '');
   const [description, setDescription] = useState(initialTask?.description ?? '');
@@ -76,6 +89,12 @@ export function TaskForm({
   const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>(
     initialTask?.labels.map((l) => l.id) ?? [],
   );
+
+  // Recurrence draft for new tasks
+  const [recurrenceDraft, setRecurrenceDraft] = useState<RecurrenceDraft>(() =>
+    createDefaultRecurrenceDraft(defaultDueDate, false),
+  );
+  const [hasCustomStartDate, setHasCustomStartDate] = useState(false);
 
   // Draft subtasks for new task creation
   const [draftSubtasks, setDraftSubtasks] = useState<string[]>([]);
@@ -167,6 +186,54 @@ export function TaskForm({
           sectionId,
           labelIds: selectedLabelIds,
         });
+      } else if (recurrenceDraft.enabled && onSaveCreateRecurring) {
+        const effectiveStart = recurrenceDraft.startDate || cleanDueDate || getLocalTodayYmd();
+        const check = previewRecurrenceInWeb({
+          frequency: recurrenceDraft.frequency,
+          interval: recurrenceDraft.interval,
+          startDate: effectiveStart,
+          endDate: recurrenceDraft.endCondition === 'on_date' ? recurrenceDraft.endDate : null,
+          maxOccurrences:
+            recurrenceDraft.endCondition === 'after_count' ? recurrenceDraft.maxOccurrences : null,
+          daysOfWeek: recurrenceDraft.daysOfWeek,
+          dayOfMonth: recurrenceDraft.dayOfMonth,
+          monthOfYear: recurrenceDraft.monthOfYear,
+          weekOfMonth: recurrenceDraft.weekOfMonth,
+          weekdayOfMonth: recurrenceDraft.weekdayOfMonth,
+          monthlyPolicy: recurrenceDraft.monthlyPolicy,
+          endCondition: recurrenceDraft.endCondition,
+          count: 3,
+        });
+        if (!check.valid) {
+          setError(check.validationError ?? 'Invalid recurrence schedule.');
+          setIsSaving(false);
+          return;
+        }
+        await onSaveCreateRecurring({
+          titleTemplate: cleanTitle,
+          descriptionTemplate: description.trim() || null,
+          priority,
+          projectId,
+          sectionId,
+          dueTime: cleanDueTime,
+          estimatedDuration: cleanDuration,
+          isFavorite,
+          labelIds: selectedLabelIds,
+          subtasks: draftSubtasks,
+          frequency: recurrenceDraft.frequency,
+          interval: recurrenceDraft.interval,
+          startDate: effectiveStart,
+          endDate: recurrenceDraft.endCondition === 'on_date' ? recurrenceDraft.endDate : null,
+          maxOccurrences:
+            recurrenceDraft.endCondition === 'after_count' ? recurrenceDraft.maxOccurrences : null,
+          daysOfWeek: recurrenceDraft.daysOfWeek,
+          dayOfMonth: recurrenceDraft.dayOfMonth,
+          monthOfYear: recurrenceDraft.monthOfYear,
+          weekOfMonth: recurrenceDraft.weekOfMonth,
+          weekdayOfMonth: recurrenceDraft.weekdayOfMonth,
+          monthlyPolicy: recurrenceDraft.monthlyPolicy,
+          endCondition: recurrenceDraft.endCondition,
+        });
       } else {
         await onSaveCreate({
           title: cleanTitle,
@@ -235,6 +302,10 @@ export function TaskForm({
       if (parsed.subtasks.length > 0) {
         setDraftSubtasks(parsed.subtasks);
       }
+      if (parsed.recurrence) {
+        setRecurrenceDraft(recurrenceDraftFromParsed(parsed.recurrence));
+        setHasCustomStartDate(true);
+      }
       setNlWarnings(parsed.warnings);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to parse sentence.');
@@ -245,6 +316,33 @@ export function TaskForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      {isEditing && initialTask && (initialTask.isRecurring || initialTask.recurrenceRuleId) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-primary/30 bg-accent-primary-subtle/30 px-3 py-2.5 text-xs">
+          <div className="flex items-start gap-2 text-content-main">
+            <Repeat className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-primary" />
+            <span>
+              Recurring occurrence ({initialTask.recurrenceSummary ?? 'Series'}). Saving will ask
+              whether to update this occurrence, this and future, or the entire series.
+            </span>
+          </div>
+          {initialTask.recurrenceRuleId && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="h-7 text-xs shrink-0"
+              onClick={() => {
+                const ruleId = initialTask.recurrenceRuleId!;
+                onCancel();
+                openEditRecurrenceSeries(ruleId);
+              }}
+            >
+              Edit schedule
+            </Button>
+          )}
+        </div>
+      )}
+
       {!isEditing && (
         <div className="space-y-2 rounded-lg border border-border-default bg-surface-secondary/35 p-3">
           <div className="flex items-center justify-between">
@@ -404,7 +502,13 @@ export function TaskForm({
             id="task-form-due-date"
             type="date"
             value={dueDate}
-            onChange={(e) => setDueDate(e.target.value)}
+            onChange={(e) => {
+              const nextDate = e.target.value;
+              setDueDate(nextDate);
+              if (!hasCustomStartDate && nextDate) {
+                setRecurrenceDraft((prev) => ({...prev, startDate: nextDate}));
+              }
+            }}
             className="font-mono text-xs"
           />
         </div>
@@ -482,6 +586,19 @@ export function TaskForm({
         <span className="text-xs font-medium text-content-secondary">Labels</span>
         <LabelMultiSelect selectedLabelIds={selectedLabelIds} onChange={setSelectedLabelIds} />
       </div>
+
+      {/* Recurrence Schedule (creation only) */}
+      {!isEditing && (
+        <RecurrenceConfigPanel
+          value={recurrenceDraft}
+          onChange={(nextDraft) => {
+            if (nextDraft.startDate !== recurrenceDraft.startDate) {
+              setHasCustomStartDate(true);
+            }
+            setRecurrenceDraft(nextDraft);
+          }}
+        />
+      )}
 
       {/* Subtasks Section */}
       <div className="rounded-lg border border-border-subtle bg-surface-secondary/30 p-3.5">

@@ -1,6 +1,7 @@
 pub mod label;
 pub mod parsed_task;
 pub mod project;
+pub mod recurrence;
 pub mod system;
 pub mod task;
 pub mod workspace;
@@ -17,6 +18,13 @@ pub use project::{
     Project, ProjectStatistics, ProjectTemplate, ProjectViewType, ReorderProjectsInput,
     ReorderSectionsInput, SaveProjectAsTemplateInput, Section, UpdateProjectInput,
     UpdateSectionInput,
+};
+pub use recurrence::{
+    CreateRecurrenceRuleInput, DeleteOccurrenceInput, EditOccurrenceInput, EndCondition,
+    GenerationResult, MonthlyPolicy, ParsedRecurrence, RecurrenceEditScope, RecurrenceFrequency,
+    RecurrencePreviewRequest, RecurrencePreviewResponse, RecurrenceRule, RecurrenceStatus,
+    RescheduleOccurrenceInput, SeriesOccurrenceItem, SeriesOccurrencesResponse,
+    TaskRecurrenceLink, UpdateRecurrenceRuleInput,
 };
 pub use task::{
     CreateSubtaskInput, CreateTaskInput, ReorderTasksInput, SearchTasksResponse, Task,

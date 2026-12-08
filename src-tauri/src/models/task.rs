@@ -48,6 +48,16 @@ pub struct Task {
     pub updated_at: String,
     pub completed_at: Option<String>,
     pub deleted_at: Option<String>,
+    #[serde(default)]
+    pub recurrence_rule_id: Option<String>,
+    #[serde(default)]
+    pub occurrence_date: Option<String>,
+    #[serde(default)]
+    pub is_recurring: bool,
+    #[serde(default)]
+    pub recurrence_summary: Option<String>,
+    #[serde(default)]
+    pub is_recurrence_modified: bool,
     pub subtask_count: i64,
     pub completed_subtask_count: i64,
     #[serde(default)]

@@ -29,6 +29,11 @@ export interface Task {
   subtaskCount: number;
   completedSubtaskCount: number;
   labels: Label[];
+  recurrenceRuleId?: string | null;
+  occurrenceDate?: string | null;
+  isRecurring?: boolean;
+  recurrenceSummary?: string | null;
+  isRecurrenceModified?: boolean;
 }
 
 export interface TaskActivity {

@@ -9,6 +9,7 @@ import {
   Inbox,
   Layers,
   Plus,
+  Repeat,
   Star,
   Target,
   Trash2,
@@ -25,6 +26,12 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {LabelMultiSelect} from '@/features/labels/components/LabelMultiSelect';
+import {
+  RecurrenceConfigPanel,
+  createDefaultRecurrenceDraft,
+  parsedRecurrenceFromDraft,
+  recurrenceDraftFromParsed,
+} from '@/features/recurrence/components/RecurrenceConfigPanel';
 import {projectService} from '@/features/projects/services/projectService';
 import type {Section} from '@/features/projects/types/project';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
@@ -55,6 +62,7 @@ export function NaturalLanguagePreviewCard({
   const projects = useProjectStore((state) => state.projects);
   const [sections, setSections] = useState<Section[]>([]);
   const [newSubtask, setNewSubtask] = useState('');
+  const [showRecurrenceEditor, setShowRecurrenceEditor] = useState(false);
 
   useEffect(() => {
     if (!parsed.projectId) {
@@ -130,6 +138,13 @@ export function NaturalLanguagePreviewCard({
       label: 'Favorite',
       value: 'Yes',
       conf: formatConfidencePercent(parsed.confidence.favorite),
+    });
+  }
+  if (parsed.recurrence) {
+    detectedMetrics.push({
+      label: 'Repeat',
+      value: parsed.recurrence.summary,
+      conf: formatConfidencePercent(parsed.confidence.recurrence ?? null),
     });
   }
 
@@ -511,6 +526,83 @@ export function NaturalLanguagePreviewCard({
           onChange={(nextLabelIds) => onChange({...parsed, labelIds: nextLabelIds})}
           compact
         />
+      </div>
+
+      {/* Recurrence */}
+      <div className="space-y-2 border-t border-border-subtle pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs">
+            <Repeat className="h-3.5 w-3.5 text-accent-primary" />
+            <span className="font-medium text-content-secondary">Repeat</span>
+            {parsed.recurrence && (
+              <span className="font-medium text-content-main">
+                · {parsed.recurrence.summary}
+                <span className="ml-1.5 font-mono text-[11px] text-content-muted">
+                  (starts {parsed.recurrence.startDate})
+                </span>
+              </span>
+            )}
+          </div>
+          {parsed.recurrence ? (
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="h-6 px-2 text-[11px]"
+                onClick={() => setShowRecurrenceEditor((prev) => !prev)}
+              >
+                {showRecurrenceEditor ? 'Hide options' : 'Customize'}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-6 px-2 text-[11px] text-status-danger hover:text-status-danger"
+                onClick={() => {
+                  setShowRecurrenceEditor(false);
+                  onChange({...parsed, recurrence: null});
+                }}
+              >
+                Clear repeat
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="h-6 px-2 text-[11px]"
+              onClick={() => {
+                const draft = createDefaultRecurrenceDraft(parsed.dueDate, true);
+                onChange({
+                  ...parsed,
+                  dueDate: draft.startDate,
+                  recurrence: parsedRecurrenceFromDraft(draft),
+                });
+                setShowRecurrenceEditor(true);
+              }}
+            >
+              <Plus className="h-3 w-3" />
+              Repeat
+            </Button>
+          )}
+        </div>
+
+        {parsed.recurrence && showRecurrenceEditor && (
+          <RecurrenceConfigPanel
+            hideToggle
+            compact
+            value={recurrenceDraftFromParsed(parsed.recurrence)}
+            onChange={(draft) =>
+              onChange({
+                ...parsed,
+                dueDate: draft.startDate,
+                recurrence: parsedRecurrenceFromDraft(draft),
+              })
+            }
+          />
+        )}
       </div>
 
       {/* Subtasks */}

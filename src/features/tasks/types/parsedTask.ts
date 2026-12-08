@@ -1,3 +1,4 @@
+import type {ParsedRecurrence} from '@/features/recurrence/types/recurrence';
 import type {TaskPriority} from '@/features/tasks/types/task';
 
 export type DateOrder = 'auto' | 'month_first' | 'day_first';
@@ -22,6 +23,7 @@ export interface ParsedConfidence {
   labels: number | null;
   duration: number | null;
   favorite: number | null;
+  recurrence?: number | null;
 }
 
 export interface ProjectCandidate {
@@ -65,6 +67,7 @@ export interface ParsedTask {
   resolvedProjectName: string | null;
   resolvedSectionName: string | null;
   resolvedLabels: LabelCandidate[];
+  recurrence?: ParsedRecurrence | null;
 }
 
 export interface NaturalLanguageUpdateChange {

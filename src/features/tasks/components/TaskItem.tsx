@@ -1,6 +1,6 @@
 import {useSortable} from '@dnd-kit/sortable';
 import {CSS} from '@dnd-kit/utilities';
-import {CalendarDays, Check, Clock, GitBranch, GripVertical, Star} from 'lucide-react';
+import {CalendarDays, Check, Clock, GitBranch, GripVertical, Repeat, Star} from 'lucide-react';
 import {cn} from '@/utils/cn';
 import {TaskCheckbox} from '@/features/tasks/components/TaskCheckbox';
 import {TaskPriorityIndicator} from '@/features/tasks/components/TaskPriority';
@@ -109,6 +109,7 @@ export function TaskItem({
   const hasMetaRow =
     Boolean(dueLabel) ||
     Boolean(durationLabel) ||
+    Boolean(task.isRecurring) ||
     task.subtaskCount > 0 ||
     Boolean(project) ||
     labels.length > 0;
@@ -217,6 +218,19 @@ export function TaskItem({
                 >
                   <CalendarDays className="h-3 w-3 shrink-0" aria-hidden="true" />
                   <span>{overdue ? `Overdue · ${dueLabel}` : dueLabel}</span>
+                </span>
+              )}
+
+              {task.isRecurring && (
+                <span
+                  className="inline-flex items-center gap-1 text-accent-primary"
+                  title={task.recurrenceSummary ?? 'Recurring task'}
+                >
+                  <Repeat className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>{task.recurrenceSummary ?? 'Recurring'}</span>
+                  {task.isRecurrenceModified && (
+                    <span className="text-[11px] text-content-muted">· Modified</span>
+                  )}
                 </span>
               )}
 

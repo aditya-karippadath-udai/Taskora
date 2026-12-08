@@ -29,6 +29,13 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {LabelMultiSelect} from '@/features/labels/components/LabelMultiSelect';
+import {
+  RecurrenceConfigPanel,
+  createDefaultRecurrenceDraft,
+  recurrenceDraftFromParsed,
+  type RecurrenceDraft,
+} from '@/features/recurrence/components/RecurrenceConfigPanel';
+import {previewRecurrenceInWeb} from '@/features/recurrence/services/recurrenceDateCalculator';
 import {projectService} from '@/features/projects/services/projectService';
 import type {Section} from '@/features/projects/types/project';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
@@ -39,6 +46,7 @@ import type {TaskPriority} from '@/features/tasks/types/task';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useUIStore} from '@/stores/uiStore';
 import {
+  getLocalTodayYmd,
   validateDateString,
   validateDuration,
   validateTaskTitle,
@@ -62,6 +70,7 @@ export function QuickAddTask() {
 
   const projects = useProjectStore((state) => state.projects);
   const createTask = useTaskStore((state) => state.createTask);
+  const createRecurrenceRule = useTaskStore((state) => state.createRecurrenceRule);
 
   const [mode, setMode] = useState<QuickAddMode>('natural');
 
@@ -81,6 +90,10 @@ export function QuickAddTask() {
   const [selectedSectionId, setSelectedSectionId] = useState<string>(NO_SECTION_VALUE);
   const [sections, setSections] = useState<Section[]>([]);
   const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>([]);
+  const [recurrenceDraft, setRecurrenceDraft] = useState<RecurrenceDraft>(() =>
+    createDefaultRecurrenceDraft(null, false),
+  );
+  const [hasCustomStartDate, setHasCustomStartDate] = useState(false);
 
   const [keepOpen, setKeepOpen] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -129,6 +142,8 @@ export function QuickAddTask() {
       setSelectedProjectId(defaultProjectId ?? INBOX_VALUE);
       setSelectedSectionId(defaultSectionId ?? NO_SECTION_VALUE);
       setSelectedLabelIds([]);
+      setRecurrenceDraft(createDefaultRecurrenceDraft(defaultDueDate, false));
+      setHasCustomStartDate(false);
       setError(null);
       if (seed.trim()) {
         void runParse(seed);
@@ -209,22 +224,74 @@ export function QuickAddTask() {
 
     setIsSubmitting(true);
     try {
-      await createTask({
-        title: cleanTitle,
-        description: activePreview.description?.trim() || null,
-        priority: activePreview.priority ?? 4,
-        dueDate: cleanDueDate,
-        dueTime: cleanDueTime,
-        deadline: cleanDeadline,
-        estimatedDuration: cleanDuration,
-        isFavorite: activePreview.isFavorite,
-        projectId: activePreview.projectId,
-        sectionId: activePreview.projectId ? activePreview.sectionId : null,
-        labelIds: activePreview.labelIds,
-        subtasks: activePreview.subtasks,
-      });
+      if (activePreview.recurrence) {
+        const rec = activePreview.recurrence;
+        const effectiveStart = rec.startDate || cleanDueDate || getLocalTodayYmd();
+        const check = previewRecurrenceInWeb({
+          frequency: rec.frequency,
+          interval: rec.interval,
+          startDate: effectiveStart,
+          endDate: rec.endCondition === 'on_date' ? rec.endDate : null,
+          maxOccurrences: rec.endCondition === 'after_count' ? rec.maxOccurrences : null,
+          daysOfWeek: rec.daysOfWeek,
+          dayOfMonth: rec.dayOfMonth,
+          monthOfYear: rec.monthOfYear,
+          weekOfMonth: rec.weekOfMonth,
+          weekdayOfMonth: rec.weekdayOfMonth,
+          monthlyPolicy: rec.monthlyPolicy,
+          endCondition: rec.endCondition,
+          count: 3,
+        });
+        if (!check.valid) {
+          setError(check.validationError ?? 'Invalid recurrence schedule.');
+          setIsSubmitting(false);
+          return;
+        }
+        const created = await createRecurrenceRule({
+          titleTemplate: cleanTitle,
+          descriptionTemplate: activePreview.description?.trim() || null,
+          priority: activePreview.priority ?? 4,
+          projectId: activePreview.projectId,
+          sectionId: activePreview.projectId ? activePreview.sectionId : null,
+          dueTime: cleanDueTime,
+          estimatedDuration: cleanDuration,
+          isFavorite: activePreview.isFavorite,
+          labelIds: activePreview.labelIds,
+          subtasks: activePreview.subtasks,
+          frequency: rec.frequency,
+          interval: rec.interval,
+          startDate: effectiveStart,
+          endDate: rec.endCondition === 'on_date' ? rec.endDate : null,
+          maxOccurrences: rec.endCondition === 'after_count' ? rec.maxOccurrences : null,
+          daysOfWeek: rec.daysOfWeek,
+          dayOfMonth: rec.dayOfMonth,
+          monthOfYear: rec.monthOfYear,
+          weekOfMonth: rec.weekOfMonth,
+          weekdayOfMonth: rec.weekdayOfMonth,
+          monthlyPolicy: rec.monthlyPolicy,
+          endCondition: rec.endCondition,
+        });
+        toast.success(
+          `Created recurring series "${cleanTitle}" (${created.createdTasks.length} ${created.createdTasks.length === 1 ? 'occurrence' : 'occurrences'})`,
+        );
+      } else {
+        await createTask({
+          title: cleanTitle,
+          description: activePreview.description?.trim() || null,
+          priority: activePreview.priority ?? 4,
+          dueDate: cleanDueDate,
+          dueTime: cleanDueTime,
+          deadline: cleanDeadline,
+          estimatedDuration: cleanDuration,
+          isFavorite: activePreview.isFavorite,
+          projectId: activePreview.projectId,
+          sectionId: activePreview.projectId ? activePreview.sectionId : null,
+          labelIds: activePreview.labelIds,
+          subtasks: activePreview.subtasks,
+        });
 
-      toast.success(`Added "${cleanTitle}"`);
+        toast.success(`Added "${cleanTitle}"`);
+      }
 
       if (closeAfter) {
         closeQuickAdd();
@@ -263,18 +330,68 @@ export function QuickAddTask() {
 
     setIsSubmitting(true);
     try {
-      await createTask({
-        title: cleanTitle,
-        description: description.trim() || null,
-        priority,
-        dueDate: cleanDueDate,
-        dueTime: cleanDueTime,
-        projectId,
-        sectionId,
-        labelIds: selectedLabelIds,
-      });
+      if (recurrenceDraft.enabled) {
+        const effectiveStart = recurrenceDraft.startDate || cleanDueDate || getLocalTodayYmd();
+        const check = previewRecurrenceInWeb({
+          frequency: recurrenceDraft.frequency,
+          interval: recurrenceDraft.interval,
+          startDate: effectiveStart,
+          endDate: recurrenceDraft.endCondition === 'on_date' ? recurrenceDraft.endDate : null,
+          maxOccurrences:
+            recurrenceDraft.endCondition === 'after_count' ? recurrenceDraft.maxOccurrences : null,
+          daysOfWeek: recurrenceDraft.daysOfWeek,
+          dayOfMonth: recurrenceDraft.dayOfMonth,
+          monthOfYear: recurrenceDraft.monthOfYear,
+          weekOfMonth: recurrenceDraft.weekOfMonth,
+          weekdayOfMonth: recurrenceDraft.weekdayOfMonth,
+          monthlyPolicy: recurrenceDraft.monthlyPolicy,
+          endCondition: recurrenceDraft.endCondition,
+          count: 3,
+        });
+        if (!check.valid) {
+          setError(check.validationError ?? 'Invalid recurrence schedule.');
+          setIsSubmitting(false);
+          return;
+        }
+        const created = await createRecurrenceRule({
+          titleTemplate: cleanTitle,
+          descriptionTemplate: description.trim() || null,
+          priority,
+          projectId,
+          sectionId,
+          dueTime: cleanDueTime,
+          labelIds: selectedLabelIds,
+          frequency: recurrenceDraft.frequency,
+          interval: recurrenceDraft.interval,
+          startDate: effectiveStart,
+          endDate: recurrenceDraft.endCondition === 'on_date' ? recurrenceDraft.endDate : null,
+          maxOccurrences:
+            recurrenceDraft.endCondition === 'after_count' ? recurrenceDraft.maxOccurrences : null,
+          daysOfWeek: recurrenceDraft.daysOfWeek,
+          dayOfMonth: recurrenceDraft.dayOfMonth,
+          monthOfYear: recurrenceDraft.monthOfYear,
+          weekOfMonth: recurrenceDraft.weekOfMonth,
+          weekdayOfMonth: recurrenceDraft.weekdayOfMonth,
+          monthlyPolicy: recurrenceDraft.monthlyPolicy,
+          endCondition: recurrenceDraft.endCondition,
+        });
+        toast.success(
+          `Created recurring series "${cleanTitle}" (${created.createdTasks.length} ${created.createdTasks.length === 1 ? 'occurrence' : 'occurrences'})`,
+        );
+      } else {
+        await createTask({
+          title: cleanTitle,
+          description: description.trim() || null,
+          priority,
+          dueDate: cleanDueDate,
+          dueTime: cleanDueTime,
+          projectId,
+          sectionId,
+          labelIds: selectedLabelIds,
+        });
 
-      toast.success(`Added "${cleanTitle}"`);
+        toast.success(`Added "${cleanTitle}"`);
+      }
 
       if (closeAfter) {
         closeQuickAdd();
@@ -283,6 +400,8 @@ export function QuickAddTask() {
         setDescription('');
         setDueTime('');
         setSelectedLabelIds([]);
+        setRecurrenceDraft(createDefaultRecurrenceDraft(dueDate || defaultDueDate, false));
+        setHasCustomStartDate(false);
         titleInputRef.current?.focus();
       }
     } catch (err) {
@@ -307,6 +426,15 @@ export function QuickAddTask() {
         setSelectedProjectId(parsedPreview.projectId ?? defaultProjectId ?? INBOX_VALUE);
         setSelectedSectionId(parsedPreview.sectionId ?? defaultSectionId ?? NO_SECTION_VALUE);
         setSelectedLabelIds(parsedPreview.labelIds);
+        if (parsedPreview.recurrence) {
+          setRecurrenceDraft(recurrenceDraftFromParsed(parsedPreview.recurrence));
+          setHasCustomStartDate(true);
+        } else {
+          setRecurrenceDraft(
+            createDefaultRecurrenceDraft(parsedPreview.dueDate ?? defaultDueDate, false),
+          );
+          setHasCustomStartDate(false);
+        }
       }
       window.setTimeout(() => titleInputRef.current?.focus(), 20);
     } else {
@@ -613,7 +741,13 @@ export function QuickAddTask() {
                   id="quick-add-due-date"
                   type="date"
                   value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setDueDate(nextDate);
+                    if (!hasCustomStartDate && nextDate) {
+                      setRecurrenceDraft((prev) => ({...prev, startDate: nextDate}));
+                    }
+                  }}
                   className="h-9 text-xs font-mono"
                 />
               </div>
@@ -644,6 +778,17 @@ export function QuickAddTask() {
                 compact
               />
             </div>
+
+            <RecurrenceConfigPanel
+              compact
+              value={recurrenceDraft}
+              onChange={(nextDraft) => {
+                if (nextDraft.startDate !== recurrenceDraft.startDate) {
+                  setHasCustomStartDate(true);
+                }
+                setRecurrenceDraft(nextDraft);
+              }}
+            />
 
             {error && (
               <p className="rounded-md border border-status-danger/30 bg-status-danger-subtle px-3 py-2 text-xs text-status-danger">

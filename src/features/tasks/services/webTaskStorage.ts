@@ -32,10 +32,12 @@ import {
   readProjects,
   readSections,
   readTaskLabelLinks,
+  readTaskRecurrenceLinks,
   readTasks,
   validateProjectAndSectionScope,
   writeActivities,
   writeTaskLabelLinks,
+  writeTaskRecurrenceLinks,
   writeTasks,
 } from '@/services/webStorageCore';
 
@@ -63,7 +65,7 @@ function validateParentRelation(tasks: Task[], taskId: string | null, parentId: 
   }
 }
 
-function syncTaskLabelsWeb(taskId: string, labelIds: string[], now: string): void {
+export function syncTaskLabelsWeb(taskId: string, labelIds: string[], now: string): void {
   const labels = readLabels();
   const labelSet = new Set(labels.map((l) => l.id));
   const cleanIds: string[] = [];
@@ -88,108 +90,134 @@ function syncTaskLabelsWeb(taskId: string, labelIds: string[], now: string): voi
   writeTaskLabelLinks(nextLinks);
 }
 
-export const webTaskStorage = {
-  createTask(input: CreateTaskInput): Task {
-    const tasks = readTasks();
-    const title = validateTaskTitle(input.title);
-    const priority = validatePriority(input.priority ?? 4);
-    const dueDate = validateDateString(input.dueDate, 'Due date');
-    const dueTime = validateTimeString(input.dueTime);
-    const deadline = validateDateString(input.deadline, 'Deadline');
-    const estimatedDuration = validateDuration(input.estimatedDuration);
-    const parentTaskId = input.parentTaskId?.trim() || null;
+export function createTaskInternalWeb(
+  input: CreateTaskInput,
+  options?: {
+    recurrenceRuleId?: string | null;
+    occurrenceDate?: string | null;
+    isRecurring?: boolean;
+    now?: string;
+  },
+): Task {
+  const tasks = readTasks();
+  const title = validateTaskTitle(input.title);
+  const priority = validatePriority(input.priority ?? 4);
+  const dueDate = validateDateString(input.dueDate, 'Due date');
+  const dueTime = validateTimeString(input.dueTime);
+  const deadline = validateDateString(input.deadline, 'Deadline');
+  const estimatedDuration = validateDuration(input.estimatedDuration);
+  const parentTaskId = input.parentTaskId?.trim() || null;
 
-    let projectId = input.projectId?.trim() || null;
-    let sectionId = input.sectionId?.trim() || null;
+  let projectId = input.projectId?.trim() || null;
+  let sectionId = input.sectionId?.trim() || null;
 
-    if (parentTaskId) {
-      validateParentRelation(tasks, null, parentTaskId);
-      if (!projectId) {
-        const parent = tasks.find((t) => t.id === parentTaskId);
-        if (parent) {
-          projectId = parent.projectId;
-          sectionId = parent.sectionId;
-        }
+  if (parentTaskId) {
+    validateParentRelation(tasks, null, parentTaskId);
+    if (!projectId) {
+      const parent = tasks.find((t) => t.id === parentTaskId);
+      if (parent) {
+        projectId = parent.projectId;
+        sectionId = parent.sectionId;
       }
     }
+  }
 
-    validateProjectAndSectionScope(projectId, sectionId);
+  validateProjectAndSectionScope(projectId, sectionId);
 
-    const siblings = tasks.filter((t) => t.parentTaskId === parentTaskId && t.deletedAt === null);
-    const nextPos = siblings.length > 0 ? Math.max(...siblings.map((s) => s.position)) + 1 : 0;
+  const siblings = tasks.filter((t) => t.parentTaskId === parentTaskId && t.deletedAt === null);
+  const nextPos = siblings.length > 0 ? Math.max(...siblings.map((s) => s.position)) + 1 : 0;
 
-    const now = new Date().toISOString();
-    const newTask: Task = {
-      id: crypto.randomUUID(),
-      title,
-      description: input.description?.trim() || null,
-      priority,
-      status: 'todo',
-      dueDate,
-      dueTime,
-      deadline,
-      estimatedDuration,
-      actualDuration: 0,
-      parentTaskId,
-      projectId,
-      sectionId,
-      position: nextPos,
-      isFavorite: Boolean(input.isFavorite),
-      isArchived: false,
-      createdAt: now,
-      updatedAt: now,
-      completedAt: null,
-      deletedAt: null,
-      subtaskCount: 0,
-      completedSubtaskCount: 0,
-      labels: [],
-    };
+  const now = options?.now ?? new Date().toISOString();
+  const recurrenceRuleId = options?.recurrenceRuleId ?? null;
+  const occurrenceDate = options?.occurrenceDate ?? null;
+  const isRecurring = Boolean(options?.isRecurring);
 
-    tasks.push(newTask);
-    addActivity(newTask.id, 'created', `Created task "${newTask.title}"`, now);
+  const newTask: Task = {
+    id: crypto.randomUUID(),
+    title,
+    description: input.description?.trim() || null,
+    priority,
+    status: 'todo',
+    dueDate,
+    dueTime,
+    deadline,
+    estimatedDuration,
+    actualDuration: 0,
+    parentTaskId,
+    projectId,
+    sectionId,
+    position: nextPos,
+    isFavorite: Boolean(input.isFavorite),
+    isArchived: false,
+    createdAt: now,
+    updatedAt: now,
+    completedAt: null,
+    deletedAt: null,
+    subtaskCount: 0,
+    completedSubtaskCount: 0,
+    labels: [],
+    recurrenceRuleId,
+    occurrenceDate,
+    isRecurring,
+    recurrenceSummary: null,
+    isRecurrenceModified: false,
+  };
 
-    if (input.labelIds) {
-      syncTaskLabelsWeb(newTask.id, input.labelIds, now);
-    }
+  tasks.push(newTask);
+  addActivity(newTask.id, 'created', `Created task "${newTask.title}"`, now);
 
-    if (input.subtasks && input.subtasks.length > 0) {
-      input.subtasks.forEach((rawSub, index) => {
-        const subTitle = rawSub.trim();
-        if (!subTitle) {
-          return;
-        }
-        const subTask: Task = {
-          id: crypto.randomUUID(),
-          title: subTitle,
-          description: null,
-          priority: 4,
-          status: 'todo',
-          dueDate: null,
-          dueTime: null,
-          deadline: null,
-          estimatedDuration: null,
-          actualDuration: 0,
-          parentTaskId: newTask.id,
-          projectId: newTask.projectId,
-          sectionId: newTask.sectionId,
-          position: index,
-          isFavorite: false,
-          isArchived: false,
-          createdAt: now,
-          updatedAt: now,
-          completedAt: null,
-          deletedAt: null,
-          subtaskCount: 0,
-          completedSubtaskCount: 0,
-          labels: [],
-        };
-        tasks.push(subTask);
-        addActivity(subTask.id, 'created', `Created subtask "${subTask.title}"`, now);
-      });
-    }
+  if (input.labelIds) {
+    syncTaskLabelsWeb(newTask.id, input.labelIds, now);
+  }
 
-    writeTasks(tasks);
-    return hydrateTask(tasks, newTask);
+  if (input.subtasks && input.subtasks.length > 0) {
+    input.subtasks.forEach((rawSub, index) => {
+      const subTitle = rawSub.trim();
+      if (!subTitle) {
+        return;
+      }
+      const subTask: Task = {
+        id: crypto.randomUUID(),
+        title: subTitle,
+        description: null,
+        priority: 4,
+        status: 'todo',
+        dueDate: null,
+        dueTime: null,
+        deadline: null,
+        estimatedDuration: null,
+        actualDuration: 0,
+        parentTaskId: newTask.id,
+        projectId: newTask.projectId,
+        sectionId: newTask.sectionId,
+        position: index,
+        isFavorite: false,
+        isArchived: false,
+        createdAt: now,
+        updatedAt: now,
+        completedAt: null,
+        deletedAt: null,
+        subtaskCount: 0,
+        completedSubtaskCount: 0,
+        labels: [],
+        recurrenceRuleId: null,
+        occurrenceDate: null,
+        isRecurring: false,
+        recurrenceSummary: null,
+        isRecurrenceModified: false,
+      };
+      tasks.push(subTask);
+      addActivity(subTask.id, 'created', `Created subtask "${subTask.title}"`, now);
+    });
+  }
+
+  writeTasks(tasks);
+  return hydrateTask(tasks, newTask);
+}
+
+export const webTaskStorage = {
+  createTask(input: CreateTaskInput): Task {
+    return createTaskInternalWeb(input);
   },
 
   getTask(id: string): Task {
@@ -325,9 +353,14 @@ export const webTaskStorage = {
     const tasks = readTasks();
     const links = readTaskLabelLinks();
     const labels = readLabels();
+    const skippedTaskIds = new Set(
+      readTaskRecurrenceLinks()
+        .filter((l) => l.isSkipped)
+        .map((l) => l.taskId),
+    );
     return tasks
       .filter((t) => {
-        if (t.deletedAt === null) {
+        if (t.deletedAt === null || skippedTaskIds.has(t.id)) {
           return false;
         }
         if (!t.parentTaskId) {
@@ -620,6 +653,7 @@ export const webTaskStorage = {
     const ids = new Set([id, ...collectDescendantIds(tasks, id)]);
     writeTasks(tasks.filter((t) => !ids.has(t.id)));
     writeTaskLabelLinks(readTaskLabelLinks().filter((link) => !ids.has(link.taskId)));
+    writeTaskRecurrenceLinks(readTaskRecurrenceLinks().filter((link) => !ids.has(link.taskId)));
     writeActivities(readActivities().filter((a) => !ids.has(a.taskId)));
   },
 
@@ -733,6 +767,11 @@ export const webTaskStorage = {
         subtaskCount: 0,
         completedSubtaskCount: 0,
         labels: [],
+        recurrenceRuleId: null,
+        occurrenceDate: null,
+        isRecurring: false,
+        recurrenceSummary: null,
+        isRecurrenceModified: false,
       };
       tasks.push(copy);
 

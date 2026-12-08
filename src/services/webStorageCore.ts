@@ -1,5 +1,6 @@
 import type {Label} from '@/features/labels/types/label';
 import type {Project, ProjectTemplate, Section} from '@/features/projects/types/project';
+import type {RecurrenceRule, TaskRecurrenceLink} from '@/features/recurrence/types/recurrence';
 import type {
   RecentSearchItem,
   SavedFilter,
@@ -19,6 +20,8 @@ export const STORAGE_KEYS = {
   RECENT_SEARCHES: 'taskora-web-recent-searches-v1',
   VIEW_PREFERENCES: 'taskora-web-view-preferences-v1',
   SAVED_FILTERS: 'taskora-web-saved-filters-v1',
+  RECURRENCE_RULES: 'taskora-web-recurrence-rules-v1',
+  TASK_RECURRENCE: 'taskora-web-task-recurrence-v1',
 } as const;
 
 export interface TaskLabelLink {
@@ -226,6 +229,22 @@ export function writeSavedFilters(filters: SavedFilter[]): void {
   writeArray(STORAGE_KEYS.SAVED_FILTERS, filters);
 }
 
+export function readRecurrenceRules(): RecurrenceRule[] {
+  return readArray<RecurrenceRule>(STORAGE_KEYS.RECURRENCE_RULES);
+}
+
+export function writeRecurrenceRules(rules: RecurrenceRule[]): void {
+  writeArray(STORAGE_KEYS.RECURRENCE_RULES, rules);
+}
+
+export function readTaskRecurrenceLinks(): TaskRecurrenceLink[] {
+  return readArray<TaskRecurrenceLink>(STORAGE_KEYS.TASK_RECURRENCE);
+}
+
+export function writeTaskRecurrenceLinks(links: TaskRecurrenceLink[]): void {
+  writeArray(STORAGE_KEYS.TASK_RECURRENCE, links);
+}
+
 export function readViewPreferencesMap(): Record<string, ViewPreferences> {
   const storage = getLocalStorage();
   if (!storage) {
@@ -270,6 +289,8 @@ export function hydrateTask(
   target: Task,
   links: TaskLabelLink[] = readTaskLabelLinks(),
   labels: Label[] = readLabels(),
+  recurrenceRules: RecurrenceRule[] = readRecurrenceRules(),
+  recurrenceLinks: TaskRecurrenceLink[] = readTaskRecurrenceLinks(),
 ): Task {
   const children = tasks.filter(
     (item) => item.parentTaskId === target.id && item.deletedAt === null,
@@ -282,11 +303,20 @@ export function hydrateTask(
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((label) => hydrateLabel(label, tasks, links));
 
+  const recLink = recurrenceLinks.find((item) => item.taskId === target.id);
+  const recRuleId = target.recurrenceRuleId ?? recLink?.recurrenceRuleId ?? null;
+  const recRule = recRuleId ? recurrenceRules.find((r) => r.id === recRuleId) : undefined;
+
   return {
     ...target,
     subtaskCount: children.length,
     completedSubtaskCount: children.filter((item) => item.status === 'completed').length,
     labels: attachedLabels,
+    recurrenceRuleId: recRuleId,
+    occurrenceDate: target.occurrenceDate ?? recLink?.occurrenceDate ?? null,
+    isRecurring: Boolean(target.isRecurring || recRuleId),
+    recurrenceSummary: recRule?.ruleSummary ?? target.recurrenceSummary ?? null,
+    isRecurrenceModified: Boolean(recLink?.isIndividuallyModified ?? target.isRecurrenceModified),
   };
 }
 

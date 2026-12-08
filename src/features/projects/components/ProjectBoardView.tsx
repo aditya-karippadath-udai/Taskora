@@ -31,6 +31,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  Repeat,
   Star,
   Trash2,
 } from 'lucide-react';
@@ -213,6 +214,19 @@ function BoardTaskCard({
               >
                 <CalendarDays className="h-3 w-3 shrink-0" />
                 <span>{dueLabel}</span>
+              </span>
+            )}
+            {task.isRecurring && (
+              <span
+                className="inline-flex items-center gap-1 text-accent-primary truncate max-w-28"
+                title={
+                  task.isRecurrenceModified
+                    ? `${task.recurrenceSummary ?? 'Recurring'} (Modified)`
+                    : (task.recurrenceSummary ?? 'Recurring task')
+                }
+              >
+                <Repeat className="h-3 w-3 shrink-0" />
+                <span className="truncate">{task.recurrenceSummary ?? 'Recurring'}</span>
               </span>
             )}
             {task.subtaskCount > 0 && (

@@ -57,6 +57,20 @@ Taskora is a standalone, local-first desktop productivity and task management wo
 - **UI Integration**:
   - Upgraded **Quick Add (`Ctrl+N`)** with **Natural Language** and **Traditional** modes, live editable preview (`NaturalLanguagePreviewCard`), candidate selectors, warnings, `Enter` to parse, `Ctrl+Enter` to create, and context preservation across **Inbox**, **Today**, **Upcoming**, **Anytime**, **Projects**, **Calendar**, **Full Task Form**, and **Task Details Smart Update** diff confirmation.
 
+### Phase 6: Recurring Tasks & Advanced Scheduling
+- **SQLite Migration v5 (`src-tauri/src/database/migrations.rs`)**:
+  - Added `recurrence_rules` and `task_recurrence` tables (with `recurrence_rule_id`, `occurrence_date`, `is_recurring`, and `is_individually_modified` metadata) so every recurring instance is an independent task row linked to its series rule, preserving completed history and offline consistency.
+- **Rust Recurrence Engine (`src-tauri/src/services/recurrence/`) & Web Parity (`src/features/recurrence/`)**:
+  - **Core Modules**: `rule_validator`, `date_calculator`, `rule_parser`, `occurrence_generator`, `scheduler`, and `recurrence_manager` (mirrored on web by `recurrenceDateCalculator`, `recurrenceRuleParser`, and `webRecurrenceStorage`).
+  - **Supported Patterns**: Daily (`every day`, `every N days`), Weekly (`every Monday, Wednesday, and Friday`, `every weekday`, `every weekend`, `every 2 weeks`), Monthly (`day_of_month`, last day `-1`, or Nth weekday `first Monday` / `last Friday`), Yearly (`December 15`, `February 29`), and explicit **End Conditions** (`never`, `on_date`, `after_count`).
+  - **Short-Month & Leap-Year Policy (`MonthlyPolicy`)**: Explicit `clamp` (default: clamp `31st`/`Feb 29` to the last day of shorter/non-leap months) or `skip` (skip months/years without that calendar day) with real-time preview notes.
+  - **Idempotent Rolling Window Generation**: Generates upcoming occurrences up to a 30-day rolling horizon on startup, window focus, completion, and skip without creating duplicates or regenerating skipped instances.
+- **Tauri Backend Commands (`src-tauri/src/commands/recurrence.rs`)**:
+  - `create_recurrence_rule`, `update_recurrence_rule`, `get_recurrence_rule`, `list_recurrence_rules`, `preview_recurrence_dates`, `generate_recurrence_occurrences`, `get_series_occurrences`, `complete_recurrence_occurrence`, `edit_recurrence_occurrence`, `delete_recurrence_occurrence`, `pause_recurrence_series`, `resume_recurrence_series`, `stop_recurrence_series`, `skip_recurrence_occurrence`, and `reschedule_recurrence_occurrence`.
+- **Natural-Language Recurrence & UI**:
+  - Extended local NL parsing (`"Study Java every day"`, `"Exercise every Monday, Wednesday, and Friday"`, `"Pay rent on the 1st day of every month"`, `"Practice coding every weekday"`, `"Back up important files every 3 months"`, `"Renew a subscription every year on December 15"`, plus `until ...` / `for N times`).
+  - Integrated `RecurrenceConfigPanel`, `RecurringActionScopeDialog` (`this_occurrence`, `this_and_future`, `entire_series`), `RescheduleOccurrenceDialog`, `StopSeriesDialog`, subtle repeat badges across List/Board/Table views, and the **Recurrence Series** panel in **Task Details** (completed/remaining stats, overdue indicators, Edit Series, Reschedule, Skip, Pause/Resume, and Stop).
+
 ---
 
 ## Development & Test Commands

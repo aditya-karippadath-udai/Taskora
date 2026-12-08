@@ -1,5 +1,14 @@
 import {useMemo, useState} from 'react';
-import {ArrowDown, ArrowUp, ArrowUpDown, Check, Columns3, GitBranch, Plus} from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Check,
+  Columns3,
+  GitBranch,
+  Plus,
+  Repeat,
+} from 'lucide-react';
 import {toast} from 'sonner';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -555,6 +564,18 @@ export function ProjectTableView({
                       >
                         {task.title}
                       </span>
+                      {task.isRecurring && (
+                        <span
+                          className="inline-flex items-center gap-1 text-xs text-accent-primary shrink-0"
+                          title={
+                            task.isRecurrenceModified
+                              ? `${task.recurrenceSummary ?? 'Recurring'} (Modified)`
+                              : (task.recurrenceSummary ?? 'Recurring task')
+                          }
+                        >
+                          <Repeat className="h-3 w-3" />
+                        </span>
+                      )}
                       {task.subtaskCount > 0 && (
                         <span className="inline-flex items-center gap-0.5 font-mono text-xs text-content-muted tabular-nums shrink-0">
                           <GitBranch className="h-3 w-3" />

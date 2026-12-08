@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use super::connection::DatabaseError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 4;
+pub const CURRENT_SCHEMA_VERSION: u32 = 5;
 
 pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
     conn.execute_batch(
@@ -310,6 +310,84 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
 
             INSERT OR IGNORE INTO _schema_migrations (version, name, applied_at)
             VALUES (4, 'phase_4_navigation_views_preferences', datetime('now'));
+            ",
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 5 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS recurrence_rules (
+                id TEXT PRIMARY KEY NOT NULL,
+                title_template TEXT NOT NULL,
+                description_template TEXT,
+                priority INTEGER NOT NULL DEFAULT 4 CHECK (priority BETWEEN 1 AND 4),
+                project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+                section_id TEXT REFERENCES sections(id) ON DELETE SET NULL,
+                due_time TEXT,
+                estimated_duration INTEGER CHECK (estimated_duration IS NULL OR estimated_duration > 0),
+                is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1)),
+                label_ids_json TEXT NOT NULL DEFAULT '[]',
+                subtasks_json TEXT NOT NULL DEFAULT '[]',
+                frequency TEXT NOT NULL CHECK (frequency IN ('daily', 'weekly', 'monthly', 'yearly')),
+                interval INTEGER NOT NULL DEFAULT 1 CHECK (interval >= 1 AND interval <= 3650),
+                start_date TEXT NOT NULL,
+                end_date TEXT,
+                max_occurrences INTEGER CHECK (max_occurrences IS NULL OR max_occurrences >= 1),
+                days_of_week TEXT,
+                day_of_month INTEGER CHECK (day_of_month IS NULL OR day_of_month = -1 OR (day_of_month BETWEEN 1 AND 31)),
+                month_of_year INTEGER CHECK (month_of_year IS NULL OR (month_of_year BETWEEN 1 AND 12)),
+                week_of_month INTEGER CHECK (week_of_month IS NULL OR week_of_month IN (-1, 1, 2, 3, 4)),
+                weekday_of_month INTEGER CHECK (weekday_of_month IS NULL OR (weekday_of_month BETWEEN 1 AND 7)),
+                monthly_policy TEXT NOT NULL DEFAULT 'clamp' CHECK (monthly_policy IN ('clamp', 'skip')),
+                end_condition TEXT NOT NULL DEFAULT 'never' CHECK (end_condition IN ('never', 'on_date', 'after_count')),
+                timezone TEXT NOT NULL DEFAULT 'local',
+                status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'stopped', 'completed')),
+                rule_summary TEXT NOT NULL DEFAULT '',
+                next_occurrence_date TEXT,
+                last_generated_date TEXT,
+                generated_count INTEGER NOT NULL DEFAULT 0 CHECK (generated_count >= 0),
+                is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                deleted_at TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_recurrence_rules_active_next
+                ON recurrence_rules(is_active, status, deleted_at, next_occurrence_date);
+            CREATE INDEX IF NOT EXISTS idx_recurrence_rules_project
+                ON recurrence_rules(project_id, deleted_at);
+
+            CREATE TABLE IF NOT EXISTS task_recurrence (
+                task_id TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                recurrence_rule_id TEXT NOT NULL REFERENCES recurrence_rules(id) ON DELETE CASCADE,
+                occurrence_date TEXT NOT NULL,
+                occurrence_index INTEGER NOT NULL CHECK (occurrence_index >= 1),
+                is_template INTEGER NOT NULL DEFAULT 0 CHECK (is_template IN (0, 1)),
+                is_skipped INTEGER NOT NULL DEFAULT 0 CHECK (is_skipped IN (0, 1)),
+                is_individually_modified INTEGER NOT NULL DEFAULT 0 CHECK (is_individually_modified IN (0, 1)),
+                generated_at TEXT NOT NULL,
+                UNIQUE(recurrence_rule_id, occurrence_date),
+                UNIQUE(recurrence_rule_id, occurrence_index)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_task_recurrence_rule_date
+                ON task_recurrence(recurrence_rule_id, occurrence_date);
+
+            ALTER TABLE tasks ADD COLUMN recurrence_rule_id TEXT REFERENCES recurrence_rules(id) ON DELETE SET NULL;
+            ALTER TABLE tasks ADD COLUMN occurrence_date TEXT;
+            ALTER TABLE tasks ADD COLUMN is_recurring INTEGER NOT NULL DEFAULT 0 CHECK (is_recurring IN (0, 1));
+
+            CREATE INDEX IF NOT EXISTS idx_tasks_recurrence_rule_id
+                ON tasks(recurrence_rule_id, occurrence_date);
+
+            INSERT OR REPLACE INTO _foundation_meta (key, value)
+            VALUES ('schema_version', '5');
+
+            INSERT OR IGNORE INTO _schema_migrations (version, name, applied_at)
+            VALUES (5, 'phase_6_recurring_tasks', datetime('now'));
             ",
         )?;
         tx.commit()?;
