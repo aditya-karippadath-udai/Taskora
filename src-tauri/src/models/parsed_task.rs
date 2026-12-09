@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::models::recurrence::ParsedRecurrence;
+use crate::models::reminder::ReminderType;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -37,6 +38,18 @@ pub struct ParsedConfidence {
     pub favorite: Option<f32>,
     #[serde(default)]
     pub recurrence: Option<f32>,
+    #[serde(default)]
+    pub reminders: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ParsedReminder {
+    pub reminder_type: ReminderType,
+    pub relative_offset_minutes: Option<i32>,
+    pub trigger_at: Option<String>,
+    pub label: String,
+    pub confidence: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -90,6 +103,8 @@ pub struct ParsedTask {
     pub resolved_labels: Vec<LabelCandidate>,
     #[serde(default)]
     pub recurrence: Option<ParsedRecurrence>,
+    #[serde(default)]
+    pub reminders: Vec<ParsedReminder>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

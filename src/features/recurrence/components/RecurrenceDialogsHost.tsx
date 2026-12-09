@@ -32,6 +32,8 @@ import {
 import {previewRecurrenceInWeb} from '@/features/recurrence/services/recurrenceDateCalculator';
 import {recurrenceService} from '@/features/recurrence/services/recurrenceService';
 import {useRecurrenceStore} from '@/features/recurrence/stores/recurrenceStore';
+import {ReminderConfigSection} from '@/features/reminders/components/ReminderConfigSection';
+import type {ReminderTemplate} from '@/features/reminders/types/reminder';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import type {TaskPriority} from '@/features/tasks/types/task';
 import {useUIStore} from '@/stores/uiStore';
@@ -50,6 +52,7 @@ function EditRecurrenceSeriesDialog() {
   const [draft, setDraft] = useState<RecurrenceDraft>(() =>
     createDefaultRecurrenceDraft(null, true),
   );
+  const [defaultReminders, setDefaultReminders] = useState<ReminderTemplate[]>([]);
   const [overwriteModified, setOverwriteModified] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,6 +70,7 @@ function EditRecurrenceSeriesDialog() {
       setPriority(cached.priority);
       setDueTime(cached.dueTime ?? '');
       setDraft(recurrenceDraftFromRule(cached));
+      setDefaultReminders(cached.defaultReminders ?? []);
       setIsLoading(false);
       return;
     }
@@ -80,6 +84,7 @@ function EditRecurrenceSeriesDialog() {
         setPriority(rule.priority);
         setDueTime(rule.dueTime ?? '');
         setDraft(recurrenceDraftFromRule(rule));
+        setDefaultReminders(rule.defaultReminders ?? []);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -146,6 +151,7 @@ function EditRecurrenceSeriesDialog() {
         weekdayOfMonth: draft.weekdayOfMonth,
         monthlyPolicy: draft.monthlyPolicy,
         endCondition: draft.endCondition,
+        defaultReminders,
         overwriteModified,
       });
       toast.success(`Updated series "${updated.titleTemplate}" (${updated.ruleSummary})`);
@@ -233,6 +239,16 @@ function EditRecurrenceSeriesDialog() {
             </div>
 
             <RecurrenceConfigPanel hideToggle value={draft} onChange={setDraft} />
+
+            <ReminderConfigSection
+              mode="draft"
+              compact
+              label="Default Occurrence Reminders"
+              dueTime={dueTime || null}
+              allowRelativeWithoutDueDate
+              templates={defaultReminders}
+              onChange={setDefaultReminders}
+            />
 
             <label className="flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface-secondary/40 px-3 py-2 text-xs cursor-pointer">
               <span className="text-content-secondary">

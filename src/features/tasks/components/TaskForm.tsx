@@ -39,6 +39,8 @@ import {
 } from '@/features/tasks/utils/taskValidation';
 import {SubtaskList} from '@/features/tasks/components/SubtaskList';
 import {naturalLanguageService} from '@/features/tasks/services/naturalLanguageService';
+import {ReminderConfigSection} from '@/features/reminders/components/ReminderConfigSection';
+import type {ReminderTemplate} from '@/features/reminders/types/reminder';
 
 const INBOX_VALUE = '__inbox__';
 const NO_SECTION_VALUE = '__none__';
@@ -96,9 +98,10 @@ export function TaskForm({
   );
   const [hasCustomStartDate, setHasCustomStartDate] = useState(false);
 
-  // Draft subtasks for new task creation
+  // Draft subtasks & reminders for new task creation
   const [draftSubtasks, setDraftSubtasks] = useState<string[]>([]);
   const [newSubtaskText, setNewSubtaskText] = useState('');
+  const [draftReminders, setDraftReminders] = useState<ReminderTemplate[]>([]);
 
   const [nlSentence, setNlSentence] = useState('');
   const [nlWarnings, setNlWarnings] = useState<string[]>([]);
@@ -233,6 +236,7 @@ export function TaskForm({
           weekdayOfMonth: recurrenceDraft.weekdayOfMonth,
           monthlyPolicy: recurrenceDraft.monthlyPolicy,
           endCondition: recurrenceDraft.endCondition,
+          defaultReminders: draftReminders,
         });
       } else {
         await onSaveCreate({
@@ -248,6 +252,7 @@ export function TaskForm({
           sectionId,
           labelIds: selectedLabelIds,
           subtasks: draftSubtasks,
+          reminders: draftReminders,
         });
       }
     } catch (err) {
@@ -305,6 +310,16 @@ export function TaskForm({
       if (parsed.recurrence) {
         setRecurrenceDraft(recurrenceDraftFromParsed(parsed.recurrence));
         setHasCustomStartDate(true);
+      }
+      if (parsed.reminders && parsed.reminders.length > 0) {
+        setDraftReminders(
+          parsed.reminders.map((r) => ({
+            reminderType: r.reminderType,
+            relativeOffsetMinutes: r.relativeOffsetMinutes,
+            triggerAt: r.triggerAt,
+            isEnabled: true,
+          })),
+        );
       }
       setNlWarnings(parsed.warnings);
     } catch (err) {
@@ -597,6 +612,26 @@ export function TaskForm({
             }
             setRecurrenceDraft(nextDraft);
           }}
+        />
+      )}
+
+      {/* Reminders */}
+      {isEditing && initialTask ? (
+        <ReminderConfigSection
+          mode="task"
+          taskId={initialTask.id}
+          dueDate={dueDate || null}
+          dueTime={dueTime || null}
+          taskCompleted={initialTask.status === 'completed'}
+        />
+      ) : (
+        <ReminderConfigSection
+          mode="draft"
+          dueDate={dueDate || null}
+          dueTime={dueTime || null}
+          allowRelativeWithoutDueDate={recurrenceDraft.enabled}
+          templates={draftReminders}
+          onChange={setDraftReminders}
         />
       )}
 

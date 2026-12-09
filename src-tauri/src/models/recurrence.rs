@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::models::reminder::ReminderTemplate;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RecurrenceFrequency {
@@ -157,6 +159,8 @@ pub struct RecurrenceRule {
     pub last_generated_date: Option<String>,
     pub generated_count: i32,
     pub is_active: bool,
+    #[serde(default)]
+    pub default_reminders: Vec<ReminderTemplate>,
     pub created_at: String,
     pub updated_at: String,
     pub deleted_at: Option<String>,
@@ -203,6 +207,8 @@ pub struct CreateRecurrenceRuleInput {
     pub monthly_policy: Option<MonthlyPolicy>,
     pub end_condition: Option<EndCondition>,
     pub timezone: Option<String>,
+    #[serde(default)]
+    pub default_reminders: Option<Vec<ReminderTemplate>>,
     pub window_days: Option<i32>,
     pub today_date: Option<String>,
 }
@@ -232,6 +238,7 @@ pub struct UpdateRecurrenceRuleInput {
     pub weekday_of_month: Option<Option<i32>>,
     pub monthly_policy: Option<MonthlyPolicy>,
     pub end_condition: Option<EndCondition>,
+    pub default_reminders: Option<Vec<ReminderTemplate>>,
     pub overwrite_modified: Option<bool>,
     pub today_date: Option<String>,
     pub window_days: Option<i32>,

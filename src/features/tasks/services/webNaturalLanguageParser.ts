@@ -9,6 +9,7 @@ import type {
   NaturalLanguageUpdatePreview,
   ParseContextInput,
   ParsedConfidence,
+  ParsedReminder,
   ParsedTask,
   ProjectCandidate,
   SectionCandidate,
@@ -1312,6 +1313,505 @@ function parseDates(
   };
 }
 
+interface PendingParsedReminder {
+  reminder: ParsedReminder;
+  pendingClockTime: {hour: number; minute: number} | null;
+}
+
+function toUtcIsoSeconds(date: Date): string {
+  return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+function parseReminderNumberWord(raw: string): number | null {
+  const map: Record<string, number> = {
+    a: 1,
+    an: 1,
+    one: 1,
+    two: 2,
+    three: 3,
+    four: 4,
+    five: 5,
+    six: 6,
+    seven: 7,
+    eight: 8,
+    nine: 9,
+    ten: 10,
+    twelve: 12,
+    fifteen: 15,
+    twenty: 20,
+    thirty: 30,
+    'forty-five': 45,
+    fortyfive: 45,
+    half: 30,
+  };
+  const lower = raw.trim().toLowerCase();
+  if (lower in map) return map[lower];
+  if (/^\d+$/.test(lower)) {
+    const n = Number(lower);
+    return n > 0 ? n : null;
+  }
+  return null;
+}
+
+function reminderUnitInfo(unit: string): {mult: number; singular: string; plural: string} | null {
+  switch (unit.toLowerCase()) {
+    case 'minute':
+    case 'minutes':
+    case 'min':
+    case 'mins':
+    case 'm':
+      return {mult: 1, singular: 'minute', plural: 'minutes'};
+    case 'hour':
+    case 'hours':
+    case 'hr':
+    case 'hrs':
+    case 'h':
+      return {mult: 60, singular: 'hour', plural: 'hours'};
+    case 'day':
+    case 'days':
+    case 'd':
+      return {mult: 1440, singular: 'day', plural: 'days'};
+    case 'week':
+    case 'weeks':
+    case 'wk':
+    case 'wks':
+    case 'w':
+      return {mult: 10080, singular: 'week', plural: 'weeks'};
+    default:
+      return null;
+  }
+}
+
+function parseReminderClockTokens(
+  tokens: Array<{start: number; end: number; raw: string; lower: string}>,
+  idx: number,
+): {hour: number; minute: number; nextIdx: number} | null {
+  if (idx >= tokens.length) return null;
+  const tok = tokens[idx].lower;
+  if (tok === 'noon') return {hour: 12, minute: 0, nextIdx: idx + 1};
+  if (tok === 'midnight') return {hour: 0, minute: 0, nextIdx: idx + 1};
+
+  const cleanTok = tok.replace(/\./g, '');
+  let body = cleanTok;
+  let inlineMer: 'am' | 'pm' | null = null;
+  if (cleanTok.endsWith('am') && cleanTok.length > 2) {
+    body = cleanTok.slice(0, -2);
+    inlineMer = 'am';
+  } else if (cleanTok.endsWith('pm') && cleanTok.length > 2) {
+    body = cleanTok.slice(0, -2);
+    inlineMer = 'pm';
+  }
+
+  let meridiem: 'am' | 'pm' | null = inlineMer;
+  let endIdx = idx + 1;
+  if (!meridiem && idx + 1 < tokens.length) {
+    const nxt = tokens[idx + 1].lower.replace(/\./g, '');
+    if (nxt === 'am' || nxt === 'pm') {
+      meridiem = nxt;
+      endIdx = idx + 2;
+    }
+  }
+
+  if (body.includes(':')) {
+    const parts = body.split(':');
+    if (parts.length === 2 && /^\d+$/.test(parts[0]) && /^\d+$/.test(parts[1])) {
+      let h = Number(parts[0]);
+      const m = Number(parts[1]);
+      if (m < 60) {
+        if (meridiem) {
+          if (h >= 1 && h <= 12) {
+            if (meridiem === 'am') h = h === 12 ? 0 : h;
+            if (meridiem === 'pm') h = h === 12 ? 12 : h + 12;
+            return {hour: h, minute: m, nextIdx: endIdx};
+          }
+        } else if (h <= 23) {
+          return {hour: h, minute: m, nextIdx: endIdx};
+        }
+      }
+    }
+  } else if (meridiem && /^\d+$/.test(body)) {
+    let h = Number(body);
+    if (h >= 1 && h <= 12) {
+      if (meridiem === 'am') h = h === 12 ? 0 : h;
+      if (meridiem === 'pm') h = h === 12 ? 12 : h + 12;
+      return {hour: h, minute: 0, nextIdx: endIdx};
+    }
+  }
+  return null;
+}
+
+function parseSimpleReminderDateToken(
+  tokens: Array<{start: number; end: number; raw: string; lower: string}>,
+  idx: number,
+  refDate: Date,
+): {date: Date; nextIdx: number} | null {
+  if (idx >= tokens.length) return null;
+  const w = tokens[idx].lower;
+  if (w === 'today') return {date: refDate, nextIdx: idx + 1};
+  if (w === 'tomorrow') return {date: addDays(refDate, 1), nextIdx: idx + 1};
+  if (
+    w === 'day' &&
+    idx + 2 < tokens.length &&
+    tokens[idx + 1].lower === 'after' &&
+    tokens[idx + 2].lower === 'tomorrow'
+  ) {
+    return {date: addDays(refDate, 2), nextIdx: idx + 3};
+  }
+  const iso = parseYmd(tokens[idx].raw);
+  if (iso) return {date: iso, nextIdx: idx + 1};
+  if ((w === 'next' || w === 'this' || w === 'on') && idx + 1 < tokens.length) {
+    const wd = WEEKDAY_MAP[tokens[idx + 1].lower];
+    if (wd) {
+      const cur = mondayIndex(refDate);
+      const tgt = wd.numFromMon;
+      let delta = 0;
+      if (w === 'next') {
+        delta = 7 - cur + tgt;
+      } else {
+        const d = (((tgt - cur) % 7) + 7) % 7;
+        delta = d === 0 && w === 'on' ? 7 : d;
+      }
+      return {date: addDays(refDate, delta), nextIdx: idx + 2};
+    }
+  }
+  const bareWd = WEEKDAY_MAP[w];
+  if (bareWd) {
+    const cur = mondayIndex(refDate);
+    const d = (((bareWd.numFromMon - cur) % 7) + 7) % 7;
+    return {date: addDays(refDate, d === 0 ? 7 : d), nextIdx: idx + 1};
+  }
+  return null;
+}
+
+function consumeReminderAnchor(tokens: Array<{lower: string}>, idx: number): number {
+  const patterns: string[][] = [
+    ['every', 'recurring', 'task'],
+    ['each', 'recurring', 'task'],
+    ['the', 'recurring', 'task'],
+    ['every', 'occurrence'],
+    ['each', 'occurrence'],
+    ['this', 'task', 'is', 'due'],
+    ['the', 'task', 'is', 'due'],
+    ['it', 'is', 'due'],
+    ["it's", 'due'],
+    ['the', 'due', 'date'],
+    ['the', 'due', 'time'],
+    ['due', 'date'],
+    ['due', 'time'],
+    ['the', 'deadline'],
+    ['deadline'],
+    ['due'],
+  ];
+  for (const pat of patterns) {
+    if (idx + pat.length <= tokens.length) {
+      if (pat.every((p, off) => tokens[idx + off].lower === p)) {
+        return idx + pat.length;
+      }
+    }
+  }
+  return idx;
+}
+
+function matchAtDuePhraseTokens(tokens: Array<{lower: string}>, idx: number): number | null {
+  const patterns: string[][] = [
+    ['at', 'the', 'time', 'this', 'task', 'is', 'due'],
+    ['at', 'the', 'time', 'the', 'task', 'is', 'due'],
+    ['at', 'the', 'time', 'it', 'is', 'due'],
+    ['when', 'this', 'task', 'is', 'due'],
+    ['when', 'the', 'task', 'is', 'due'],
+    ['when', 'it', 'is', 'due'],
+    ['at', 'the', 'due', 'time'],
+    ['at', 'due', 'time'],
+    ['at', 'the', 'deadline'],
+    ['at', 'deadline'],
+    ['when', 'due'],
+  ];
+  for (const pat of patterns) {
+    if (idx + pat.length <= tokens.length) {
+      if (pat.every((p, off) => tokens[idx + off].lower === p)) {
+        return idx + pat.length;
+      }
+    }
+  }
+  return null;
+}
+
+function parseReminders(
+  text: string,
+  refDate: Date,
+  refTimeParts: {hour: number; minute: number},
+  blocked: TextRange[],
+): {
+  reminders: PendingParsedReminder[];
+  inferredDueDate: string | null;
+  warnings: string[];
+  unresolvedExpressions: string[];
+  consumedRanges: TextRange[];
+} {
+  const reminders: PendingParsedReminder[] = [];
+  let inferredDueDate: string | null = null;
+  const warnings: string[] = [];
+  const unresolvedExpressions: string[] = [];
+  const consumedRanges: TextRange[] = [];
+
+  const pushUnique = (item: PendingParsedReminder) => {
+    const exists = reminders.some(
+      (ex) =>
+        ex.reminder.reminderType === item.reminder.reminderType &&
+        ex.reminder.relativeOffsetMinutes === item.reminder.relativeOffsetMinutes &&
+        ex.reminder.triggerAt === item.reminder.triggerAt &&
+        ex.pendingClockTime?.hour === item.pendingClockTime?.hour &&
+        ex.pendingClockTime?.minute === item.pendingClockTime?.minute,
+    );
+    if (!exists) reminders.push(item);
+  };
+
+  // Ambiguous reminder expressions
+  const vaguePhrases = [
+    'remind me earlier',
+    'remind me later',
+    'remind me soon',
+    'remind me beforehand',
+    'remind me ahead of time',
+    'remind me sometime',
+  ];
+  const lower = text.toLowerCase();
+  for (const vague of vaguePhrases) {
+    const pos = lower.indexOf(vague);
+    if (pos !== -1) {
+      const range = {start: pos, end: pos + vague.length};
+      if (isWordBoundary(lower, range.start, range.end) && !isBlocked(range, blocked)) {
+        const orig = text.slice(range.start, range.end);
+        warnings.push(
+          `Reminder phrase '${orig}' does not specify an exact time or offset; add a reminder manually if needed.`,
+        );
+        unresolvedExpressions.push(orig);
+      }
+    }
+  }
+
+  const tokens: Array<{start: number; end: number; raw: string; lower: string}> = [];
+  const tokRx = /[A-Za-z0-9:.-]+/g;
+  for (const m of text.matchAll(tokRx)) {
+    if (m.index === undefined) continue;
+    const rawMatched = m[0];
+    const trimmed = rawMatched.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
+    if (!trimmed) continue;
+    const lead = rawMatched.length - rawMatched.replace(/^[^A-Za-z0-9]+/, '').length;
+    const start = m.index + lead;
+    const end = start + trimmed.length;
+    tokens.push({start, end, raw: trimmed, lower: trimmed.toLowerCase()});
+  }
+
+  let i = 0;
+  while (i + 1 < tokens.length) {
+    if (tokens[i].lower === 'remind' && tokens[i + 1].lower === 'me') {
+      let clauseStart = tokens[i].start;
+      if (i > 0 && tokens[i - 1].lower === 'and') {
+        const between = text.slice(tokens[i - 1].end, tokens[i].start).trim();
+        if (between === '' || between === ',') {
+          clauseStart = tokens[i - 1].start;
+        }
+      }
+
+      let cur = i + 2;
+      if (cur >= tokens.length) break;
+      if (tokens[cur].lower === 'to') {
+        i += 1;
+        continue;
+      }
+
+      let isAgain = false;
+      if (tokens[cur].lower === 'again') {
+        isAgain = true;
+        cur += 1;
+        if (cur >= tokens.length) break;
+      }
+
+      // 1. Overdue
+      if (
+        (tokens[cur].lower === 'when' || tokens[cur].lower === 'if') &&
+        cur + 1 < tokens.length &&
+        tokens[cur + 1].lower === 'overdue'
+      ) {
+        const range = {start: clauseStart, end: tokens[cur + 1].end};
+        if (!isBlocked(range, [...blocked, ...consumedRanges])) {
+          pushUnique({
+            reminder: {
+              reminderType: 'overdue',
+              relativeOffsetMinutes: 15,
+              triggerAt: null,
+              label: '15 minutes after overdue',
+              confidence: 0.91,
+            },
+            pendingClockTime: null,
+          });
+          consumedRanges.push(range);
+          i = cur + 2;
+          continue;
+        }
+      }
+
+      // 2. At due
+      const afterAtDue = matchAtDuePhraseTokens(tokens, cur);
+      if (afterAtDue !== null) {
+        const range = {start: clauseStart, end: tokens[afterAtDue - 1].end};
+        if (!isBlocked(range, [...blocked, ...consumedRanges])) {
+          pushUnique({
+            reminder: {
+              reminderType: 'at_due',
+              relativeOffsetMinutes: 0,
+              triggerAt: null,
+              label: 'At due time',
+              confidence: 0.96,
+            },
+            pendingClockTime: null,
+          });
+          consumedRanges.push(range);
+          i = afterAtDue;
+          continue;
+        }
+      }
+
+      // 3. Relative before/after
+      const qty = parseReminderNumberWord(tokens[cur].lower);
+      if (qty !== null && cur + 2 < tokens.length) {
+        const unit = reminderUnitInfo(tokens[cur + 1].lower);
+        const dir = tokens[cur + 2].lower;
+        if (unit && (dir === 'before' || dir === 'after')) {
+          const offsetMins = qty * unit.mult;
+          if (offsetMins >= 1 && offsetMins <= 525600) {
+            const afterAnchor = consumeReminderAnchor(tokens, cur + 3);
+            const range = {start: clauseStart, end: tokens[afterAnchor - 1].end};
+            if (!isBlocked(range, [...blocked, ...consumedRanges])) {
+              const unitLabel = qty === 1 ? unit.singular : unit.plural;
+              pushUnique({
+                reminder: {
+                  reminderType: dir === 'before' ? 'before_due' : 'after_due',
+                  relativeOffsetMinutes: offsetMins,
+                  triggerAt: null,
+                  label: `${qty} ${unitLabel} ${dir}`,
+                  confidence: 0.95,
+                },
+                pendingClockTime: null,
+              });
+              consumedRanges.push(range);
+              i = afterAnchor;
+              continue;
+            }
+          }
+        }
+      }
+
+      // 4. "in <qty> minutes/hours" -> Absolute from reference time
+      if (tokens[cur].lower === 'in' && cur + 2 < tokens.length) {
+        const inQty = parseReminderNumberWord(tokens[cur + 1].lower);
+        const unit = reminderUnitInfo(tokens[cur + 2].lower);
+        if (inQty !== null && unit) {
+          const offsetMins = inQty * unit.mult;
+          if (offsetMins >= 1 && offsetMins <= 525600) {
+            const range = {start: clauseStart, end: tokens[cur + 2].end};
+            if (!isBlocked(range, [...blocked, ...consumedRanges])) {
+              const target = new Date(
+                refDate.getFullYear(),
+                refDate.getMonth(),
+                refDate.getDate(),
+                refTimeParts.hour,
+                refTimeParts.minute + offsetMins,
+                0,
+              );
+              const unitLabel = inQty === 1 ? unit.singular : unit.plural;
+              pushUnique({
+                reminder: {
+                  reminderType: 'absolute',
+                  relativeOffsetMinutes: null,
+                  triggerAt: toUtcIsoSeconds(target),
+                  label: isAgain ? `Again in ${inQty} ${unitLabel}` : `In ${inQty} ${unitLabel}`,
+                  confidence: 0.93,
+                },
+                pendingClockTime: null,
+              });
+              consumedRanges.push(range);
+              i = cur + 3;
+              continue;
+            }
+          }
+        }
+      }
+
+      // 5. Absolute date + time
+      let probe = cur;
+      if (
+        probe < tokens.length &&
+        (tokens[probe].lower === 'on' || tokens[probe].lower === 'for')
+      ) {
+        probe += 1;
+      }
+      let foundDate = parseSimpleReminderDateToken(tokens, probe, refDate);
+      if (foundDate) probe = foundDate.nextIdx;
+      if (
+        probe < tokens.length &&
+        (tokens[probe].lower === 'at' || tokens[probe].lower === 'around')
+      ) {
+        probe += 1;
+      }
+      const clock = parseReminderClockTokens(tokens, probe);
+      if (clock) {
+        let endIdx = clock.nextIdx;
+        if (!foundDate) {
+          const trailingDate = parseSimpleReminderDateToken(tokens, clock.nextIdx, refDate);
+          if (trailingDate) {
+            foundDate = trailingDate;
+            endIdx = trailingDate.nextIdx;
+          }
+        }
+        const range = {start: clauseStart, end: tokens[endIdx - 1].end};
+        if (!isBlocked(range, [...blocked, ...consumedRanges])) {
+          const explicitDate = foundDate?.date ?? null;
+          if (explicitDate && !inferredDueDate) {
+            inferredDueDate = toYmd(explicitDate);
+          }
+          const hhmm = `${pad2(clock.hour)}:${pad2(clock.minute)}`;
+          const triggerAt = explicitDate
+            ? toUtcIsoSeconds(
+                new Date(
+                  explicitDate.getFullYear(),
+                  explicitDate.getMonth(),
+                  explicitDate.getDate(),
+                  clock.hour,
+                  clock.minute,
+                  0,
+                ),
+              )
+            : null;
+          pushUnique({
+            reminder: {
+              reminderType: 'absolute',
+              relativeOffsetMinutes: null,
+              triggerAt,
+              label: explicitDate ? `${toYmd(explicitDate)} at ${hhmm}` : `At ${hhmm}`,
+              confidence: 0.94,
+            },
+            pendingClockTime: explicitDate ? null : {hour: clock.hour, minute: clock.minute},
+          });
+          consumedRanges.push(range);
+          i = endIdx;
+          continue;
+        }
+      }
+    }
+    i += 1;
+  }
+
+  return {
+    reminders,
+    inferredDueDate,
+    warnings,
+    unresolvedExpressions,
+    consumedRanges,
+  };
+}
+
 function extractTitle(
   original: string,
   consumedRanges: TextRange[],
@@ -1358,6 +1858,10 @@ function extractTitle(
       cleaned = cleaned.replace(rx, '').trim();
       break;
     }
+  }
+
+  if (merged.length > 0 && /^to\s+/i.test(cleaned)) {
+    cleaned = cleaned.replace(/^to\s+/i, '').trim();
   }
 
   // Clean dangling connectors/punctuation left at edges
@@ -1421,6 +1925,7 @@ export function parseTaskInWeb(input: string, context: ParseContextInput = {}): 
         duration: null,
         favorite: null,
         recurrence: null,
+        reminders: null,
       },
       warnings: ['Enter a task sentence to parse.'],
       unresolvedExpressions: [],
@@ -1434,6 +1939,7 @@ export function parseTaskInWeb(input: string, context: ParseContextInput = {}): 
         : null,
       resolvedLabels: [],
       recurrence: null,
+      reminders: [],
     };
   }
 
@@ -1491,6 +1997,11 @@ export function parseTaskInWeb(input: string, context: ParseContextInput = {}): 
   const prioMatch = parsePriority(input, consumedRanges);
   if (prioMatch) consumedRanges.push(prioMatch.range);
 
+  const reminderRes = parseReminders(input, refDate, refTimeParts, consumedRanges);
+  warnings.push(...reminderRes.warnings);
+  unresolvedExpressions.push(...reminderRes.unresolvedExpressions);
+  consumedRanges.push(...reminderRes.consumedRanges);
+
   const durMatch = parseDuration(input, consumedRanges);
   if (durMatch) consumedRanges.push(durMatch.range);
 
@@ -1527,15 +2038,43 @@ export function parseTaskInWeb(input: string, context: ParseContextInput = {}): 
   const resolvedDueDate =
     dateRes.dueDate?.value ??
     timeRes.inferredDateFromOffset ??
+    reminderRes.inferredDueDate ??
     parsedRecurrence?.startDate ??
     context.defaultDueDate ??
     null;
+
+  const anchorDate = (resolvedDueDate ? parseYmd(resolvedDueDate) : null) ?? refDate;
+  const parsedReminders: ParsedReminder[] = reminderRes.reminders.map((item) => {
+    if (!item.pendingClockTime) {
+      return item.reminder;
+    }
+    const {hour, minute} = item.pendingClockTime;
+    const localDt = new Date(
+      anchorDate.getFullYear(),
+      anchorDate.getMonth(),
+      anchorDate.getDate(),
+      hour,
+      minute,
+      0,
+    );
+    return {
+      ...item.reminder,
+      triggerAt: toUtcIsoSeconds(localDt),
+      label: `${toYmd(anchorDate)} at ${pad2(hour)}:${pad2(minute)}`,
+    };
+  });
+
+  const remindersConf =
+    parsedReminders.length > 0 ? Math.min(...parsedReminders.map((item) => item.confidence)) : null;
 
   const confidence: ParsedConfidence = {
     title: titleRes.confidence,
     dueDate:
       dateRes.dueDate?.confidence ??
-      (resolvedDueDate && (context.defaultDueDate || parsedRecurrence) ? 0.95 : null),
+      (resolvedDueDate &&
+      (context.defaultDueDate || parsedRecurrence || reminderRes.inferredDueDate)
+        ? 0.94
+        : null),
     dueTime: timeRes.dueTime?.confidence ?? null,
     deadline: dateRes.deadline?.confidence ?? null,
     priority: prioMatch?.confidence ?? null,
@@ -1545,6 +2084,7 @@ export function parseTaskInWeb(input: string, context: ParseContextInput = {}): 
     duration: durMatch?.confidence ?? null,
     favorite: favMatch?.confidence ?? null,
     recurrence: parsedRecurrence?.confidence ?? null,
+    reminders: remindersConf,
   };
 
   return {
@@ -1570,6 +2110,7 @@ export function parseTaskInWeb(input: string, context: ParseContextInput = {}): 
     resolvedSectionName: projRes.resolvedSectionName,
     resolvedLabels: labelRes.resolvedLabels,
     recurrence: parsedRecurrence,
+    reminders: parsedReminders,
   };
 }
 

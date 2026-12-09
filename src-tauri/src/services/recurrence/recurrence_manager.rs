@@ -15,6 +15,7 @@ use crate::services::recurrence::occurrence_generator::{
 };
 use crate::services::recurrence::rule_validator::validate_and_normalize_spec;
 use crate::services::recurrence::scheduler::refresh_rule_next_occurrence_on_conn;
+use crate::services::reminders::{reminder_calculator, reminder_manager};
 use crate::services::task_service::{self, TaskServiceError};
 
 fn resolve_today(today_override: Option<&str>) -> Result<NaiveDate, TaskServiceError> {
@@ -86,6 +87,7 @@ pub fn create_recurrence_rule(
     let summary = format_rule_summary(&spec);
     let timezone = task_service::normalize_optional_text(input.timezone)
         .unwrap_or_else(|| "local".to_string());
+    let default_reminders = reminder_manager::sanitize_reminder_templates(input.default_reminders)?;
 
     db.with_connection(|conn| {
         task_service::validate_project_and_section_scope(
@@ -127,6 +129,7 @@ pub fn create_recurrence_rule(
             last_generated_date: None,
             generated_count: 0,
             is_active: true,
+            default_reminders,
             created_at: now.clone(),
             updated_at: now.clone(),
             deleted_at: None,
@@ -199,6 +202,8 @@ pub fn complete_occurrence(
         task.completed_at = Some(now.clone());
         task.updated_at = now.clone();
         task_queries::update_task_record(&tx, &task)?;
+        let rem_now = reminder_calculator::utc_now_iso();
+        reminder_manager::cancel_pending_reminders_for_task_on_conn(&tx, &task.id, &rem_now)?;
         task_service::record_activity(
             &tx,
             &task.id,
@@ -251,6 +256,13 @@ fn apply_rule_template_to_task_on_conn(
     task.updated_at = now.to_string();
     task_queries::update_task_record(conn, task)?;
     task_service::sync_task_labels(conn, &task.id, &rule.label_ids, now)?;
+    let rem_now = reminder_calculator::utc_now_iso();
+    reminder_manager::sync_occurrence_reminders_for_task_on_conn(
+        conn,
+        task,
+        &rule.default_reminders,
+        &rem_now,
+    )?;
 
     let descendants = task_queries::select_descendant_ids(conn, &task.id)?;
     if !descendants.is_empty() {
@@ -327,6 +339,10 @@ pub fn update_recurrence_rule(
         }
         if let Some(ref labels) = input.label_ids {
             rule.label_ids = validate_label_ids(conn, labels)?;
+        }
+        if let Some(next_rem_templates) = input.default_reminders {
+            rule.default_reminders =
+                reminder_manager::sanitize_reminder_templates(Some(next_rem_templates))?;
         }
 
         let freq = input.frequency.unwrap_or(rule.frequency);
@@ -544,6 +560,12 @@ pub fn edit_occurrence(
             if link.is_some() {
                 recurrence_queries::set_link_individually_modified(&tx, &target_task.id, true)?;
             }
+            let rem_now = reminder_calculator::utc_now_iso();
+            reminder_manager::recalculate_relative_reminders_for_task_on_conn(
+                &tx,
+                &target_task,
+                &rem_now,
+            )?;
             task_service::record_activity(
                 &tx,
                 &target_task.id,
@@ -793,6 +815,10 @@ pub fn delete_occurrence(
             tree.extend(task_queries::select_descendant_ids(conn, &task.id)?);
             let tx = conn.transaction()?;
             task_queries::soft_delete_tree(&tx, &tree, &now)?;
+            let rem_now = reminder_calculator::utc_now_iso();
+            for del_id in &tree {
+                reminder_manager::soft_delete_reminders_for_task_on_conn(&tx, del_id, &rem_now)?;
+            }
             task_service::record_activity(
                 &tx,
                 &task.id,
@@ -834,6 +860,12 @@ pub fn delete_occurrence(
                                 let mut tree = vec![occ_task.id.clone()];
                                 tree.extend(task_queries::select_descendant_ids(&tx, &occ_task.id)?);
                                 task_queries::soft_delete_tree(&tx, &tree, &now)?;
+                                let rem_now = reminder_calculator::utc_now_iso();
+                                for del_id in &tree {
+                                    reminder_manager::soft_delete_reminders_for_task_on_conn(
+                                        &tx, del_id, &rem_now,
+                                    )?;
+                                }
                             }
                         }
                     }
@@ -860,12 +892,18 @@ pub fn delete_occurrence(
             }
             RecurrenceEditScope::EntireSeries => {
                 // Soft-delete uncompleted tasks in series while preserving completed history
+                let rem_now = reminder_calculator::utc_now_iso();
                 for l in &all_links {
                     if let Some(occ_task) = task_queries::select_task_by_id(&tx, &l.task_id)? {
                         if occ_task.status == TaskStatus::Todo && occ_task.deleted_at.is_none() {
                             let mut tree = vec![occ_task.id.clone()];
                             tree.extend(task_queries::select_descendant_ids(&tx, &occ_task.id)?);
                             task_queries::soft_delete_tree(&tx, &tree, &now)?;
+                            for del_id in &tree {
+                                reminder_manager::soft_delete_reminders_for_task_on_conn(
+                                    &tx, del_id, &rem_now,
+                                )?;
+                            }
                         }
                     }
                 }
@@ -948,6 +986,7 @@ pub fn stop_series(
 
         let tx = conn.transaction()?;
         if delete_future {
+            let rem_now = reminder_calculator::utc_now_iso();
             for l in &links {
                 if let Some(occ_task) = task_queries::select_task_by_id(&tx, &l.task_id)? {
                     let effective_due = occ_task
@@ -961,6 +1000,11 @@ pub fn stop_series(
                         let mut tree = vec![occ_task.id.clone()];
                         tree.extend(task_queries::select_descendant_ids(&tx, &occ_task.id)?);
                         task_queries::soft_delete_tree(&tx, &tree, &now)?;
+                        for del_id in &tree {
+                            reminder_manager::soft_delete_reminders_for_task_on_conn(
+                                &tx, del_id, &rem_now,
+                            )?;
+                        }
                     }
                 }
             }
@@ -994,6 +1038,8 @@ pub fn skip_occurrence(
 
         let tx = conn.transaction()?;
         recurrence_queries::set_link_skipped(&tx, task_id, true)?;
+        let rem_now = reminder_calculator::utc_now_iso();
+        reminder_manager::soft_delete_reminders_for_task_on_conn(&tx, task_id, &rem_now)?;
         task.is_archived = true;
         task.deleted_at = Some(now.clone());
         task.updated_at = now.clone();
@@ -1085,6 +1131,12 @@ pub fn reschedule_occurrence(
 
         let persisted = task_queries::select_task_by_id(&tx, &task.id)?
             .ok_or(TaskServiceError::Database)?;
+        let rem_now = reminder_calculator::utc_now_iso();
+        reminder_manager::recalculate_relative_reminders_for_task_on_conn(
+            &tx,
+            &persisted,
+            &rem_now,
+        )?;
         tx.commit()?;
         Ok(persisted)
     })

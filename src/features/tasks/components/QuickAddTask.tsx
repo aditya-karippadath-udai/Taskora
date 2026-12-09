@@ -41,6 +41,8 @@ import type {Section} from '@/features/projects/types/project';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
 import {NaturalLanguagePreviewCard} from '@/features/tasks/components/NaturalLanguagePreviewCard';
 import {naturalLanguageService} from '@/features/tasks/services/naturalLanguageService';
+import {ReminderConfigSection} from '@/features/reminders/components/ReminderConfigSection';
+import type {ReminderTemplate} from '@/features/reminders/types/reminder';
 import type {ParsedTask} from '@/features/tasks/types/parsedTask';
 import type {TaskPriority} from '@/features/tasks/types/task';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
@@ -94,6 +96,7 @@ export function QuickAddTask() {
     createDefaultRecurrenceDraft(null, false),
   );
   const [hasCustomStartDate, setHasCustomStartDate] = useState(false);
+  const [reminderTemplates, setReminderTemplates] = useState<ReminderTemplate[]>([]);
 
   const [keepOpen, setKeepOpen] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -144,6 +147,7 @@ export function QuickAddTask() {
       setSelectedLabelIds([]);
       setRecurrenceDraft(createDefaultRecurrenceDraft(defaultDueDate, false));
       setHasCustomStartDate(false);
+      setReminderTemplates([]);
       setError(null);
       if (seed.trim()) {
         void runParse(seed);
@@ -270,6 +274,12 @@ export function QuickAddTask() {
           weekdayOfMonth: rec.weekdayOfMonth,
           monthlyPolicy: rec.monthlyPolicy,
           endCondition: rec.endCondition,
+          defaultReminders: (activePreview.reminders ?? []).map((r) => ({
+            reminderType: r.reminderType,
+            relativeOffsetMinutes: r.relativeOffsetMinutes,
+            triggerAt: r.triggerAt,
+            isEnabled: true,
+          })),
         });
         toast.success(
           `Created recurring series "${cleanTitle}" (${created.createdTasks.length} ${created.createdTasks.length === 1 ? 'occurrence' : 'occurrences'})`,
@@ -288,6 +298,12 @@ export function QuickAddTask() {
           sectionId: activePreview.projectId ? activePreview.sectionId : null,
           labelIds: activePreview.labelIds,
           subtasks: activePreview.subtasks,
+          reminders: (activePreview.reminders ?? []).map((r) => ({
+            reminderType: r.reminderType,
+            relativeOffsetMinutes: r.relativeOffsetMinutes,
+            triggerAt: r.triggerAt,
+            isEnabled: true,
+          })),
         });
 
         toast.success(`Added "${cleanTitle}"`);
@@ -374,6 +390,7 @@ export function QuickAddTask() {
           weekdayOfMonth: recurrenceDraft.weekdayOfMonth,
           monthlyPolicy: recurrenceDraft.monthlyPolicy,
           endCondition: recurrenceDraft.endCondition,
+          defaultReminders: reminderTemplates,
         });
         toast.success(
           `Created recurring series "${cleanTitle}" (${created.createdTasks.length} ${created.createdTasks.length === 1 ? 'occurrence' : 'occurrences'})`,
@@ -388,6 +405,7 @@ export function QuickAddTask() {
           projectId,
           sectionId,
           labelIds: selectedLabelIds,
+          reminders: reminderTemplates,
         });
 
         toast.success(`Added "${cleanTitle}"`);
@@ -402,6 +420,7 @@ export function QuickAddTask() {
         setSelectedLabelIds([]);
         setRecurrenceDraft(createDefaultRecurrenceDraft(dueDate || defaultDueDate, false));
         setHasCustomStartDate(false);
+        setReminderTemplates([]);
         titleInputRef.current?.focus();
       }
     } catch (err) {
@@ -435,6 +454,14 @@ export function QuickAddTask() {
           );
           setHasCustomStartDate(false);
         }
+        setReminderTemplates(
+          (parsedPreview.reminders ?? []).map((r) => ({
+            reminderType: r.reminderType,
+            relativeOffsetMinutes: r.relativeOffsetMinutes,
+            triggerAt: r.triggerAt,
+            isEnabled: true,
+          })),
+        );
       }
       window.setTimeout(() => titleInputRef.current?.focus(), 20);
     } else {
@@ -788,6 +815,16 @@ export function QuickAddTask() {
                 }
                 setRecurrenceDraft(nextDraft);
               }}
+            />
+
+            <ReminderConfigSection
+              mode="draft"
+              compact
+              dueDate={dueDate || null}
+              dueTime={dueTime || null}
+              allowRelativeWithoutDueDate={recurrenceDraft.enabled}
+              templates={reminderTemplates}
+              onChange={setReminderTemplates}
             />
 
             {error && (

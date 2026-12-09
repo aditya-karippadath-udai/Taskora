@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use super::connection::DatabaseError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 5;
+pub const CURRENT_SCHEMA_VERSION: u32 = 6;
 
 pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
     conn.execute_batch(
@@ -388,6 +388,97 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
 
             INSERT OR IGNORE INTO _schema_migrations (version, name, applied_at)
             VALUES (5, 'phase_6_recurring_tasks', datetime('now'));
+            ",
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 6 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS reminders (
+                id TEXT PRIMARY KEY NOT NULL,
+                task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                recurrence_rule_id TEXT REFERENCES recurrence_rules(id) ON DELETE SET NULL,
+                occurrence_date TEXT,
+                reminder_type TEXT NOT NULL CHECK (reminder_type IN ('absolute', 'before_due', 'at_due', 'after_due', 'overdue')),
+                trigger_at TEXT NOT NULL,
+                relative_offset_minutes INTEGER,
+                status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'delivered', 'dismissed', 'snoozed', 'cancelled', 'failed')),
+                is_enabled INTEGER NOT NULL DEFAULT 1 CHECK (is_enabled IN (0, 1)),
+                repeat_count INTEGER NOT NULL DEFAULT 0 CHECK (repeat_count >= 0),
+                last_error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                dismissed_at TEXT,
+                delivered_at TEXT,
+                deleted_at TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_reminders_trigger_at ON reminders(trigger_at);
+            CREATE INDEX IF NOT EXISTS idx_reminders_status ON reminders(status);
+            CREATE INDEX IF NOT EXISTS idx_reminders_task_id ON reminders(task_id);
+            CREATE INDEX IF NOT EXISTS idx_reminders_recurrence_rule_id ON reminders(recurrence_rule_id);
+            CREATE INDEX IF NOT EXISTS idx_reminders_is_enabled ON reminders(is_enabled);
+            CREATE INDEX IF NOT EXISTS idx_reminders_due_lookup ON reminders(status, is_enabled, deleted_at, trigger_at);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_reminders_unique_active
+                ON reminders(task_id, reminder_type, COALESCE(relative_offset_minutes, -999999), trigger_at)
+                WHERE deleted_at IS NULL AND status IN ('scheduled', 'snoozed');
+
+            CREATE TABLE IF NOT EXISTS notification_history (
+                id TEXT PRIMARY KEY NOT NULL,
+                reminder_id TEXT REFERENCES reminders(id) ON DELETE SET NULL,
+                task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                notification_type TEXT NOT NULL,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                delivered_at TEXT NOT NULL,
+                action_taken TEXT,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_notification_history_delivered
+                ON notification_history(delivered_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_notification_history_task
+                ON notification_history(task_id);
+
+            CREATE TABLE IF NOT EXISTS notification_settings (
+                id TEXT PRIMARY KEY NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+                task_reminders_enabled INTEGER NOT NULL DEFAULT 1 CHECK (task_reminders_enabled IN (0, 1)),
+                overdue_reminders_enabled INTEGER NOT NULL DEFAULT 1 CHECK (overdue_reminders_enabled IN (0, 1)),
+                overdue_repeat_interval_minutes INTEGER NOT NULL DEFAULT 120 CHECK (overdue_repeat_interval_minutes >= 5),
+                overdue_max_repeats INTEGER NOT NULL DEFAULT 3 CHECK (overdue_max_repeats >= 0),
+                recurring_reminders_enabled INTEGER NOT NULL DEFAULT 1 CHECK (recurring_reminders_enabled IN (0, 1)),
+                sound_enabled INTEGER NOT NULL DEFAULT 1 CHECK (sound_enabled IN (0, 1)),
+                default_reminder_time TEXT NOT NULL DEFAULT '09:00',
+                default_lead_minutes INTEGER NOT NULL DEFAULT 15 CHECK (default_lead_minutes >= 0),
+                show_task_details_in_notifications INTEGER NOT NULL DEFAULT 1 CHECK (show_task_details_in_notifications IN (0, 1)),
+                missed_reminder_policy TEXT NOT NULL DEFAULT 'deliver_immediately' CHECK (missed_reminder_policy IN ('deliver_immediately', 'skip_stale', 'digest')),
+                max_acceptable_lateness_minutes INTEGER NOT NULL DEFAULT 720 CHECK (max_acceptable_lateness_minutes >= 1),
+                quiet_hours_enabled INTEGER NOT NULL DEFAULT 0 CHECK (quiet_hours_enabled IN (0, 1)),
+                quiet_hours_start TEXT NOT NULL DEFAULT '22:00',
+                quiet_hours_end TEXT NOT NULL DEFAULT '08:00',
+                quiet_hours_days_json TEXT NOT NULL DEFAULT '[1,2,3,4,5,6,7]',
+                quiet_hours_defer_until_end INTEGER NOT NULL DEFAULT 1 CHECK (quiet_hours_defer_until_end IN (0, 1)),
+                notifications_paused INTEGER NOT NULL DEFAULT 0 CHECK (notifications_paused IN (0, 1)),
+                notifications_paused_until TEXT,
+                close_behavior TEXT NOT NULL DEFAULT 'minimize_to_tray' CHECK (close_behavior IN ('exit', 'minimize_to_tray')),
+                launch_on_startup INTEGER NOT NULL DEFAULT 0 CHECK (launch_on_startup IN (0, 1)),
+                updated_at TEXT NOT NULL
+            );
+
+            INSERT OR IGNORE INTO notification_settings (id, updated_at)
+            VALUES ('default', datetime('now'));
+
+            ALTER TABLE recurrence_rules ADD COLUMN default_reminders_json TEXT NOT NULL DEFAULT '[]';
+
+            INSERT OR REPLACE INTO _foundation_meta (key, value)
+            VALUES ('schema_version', '6');
+
+            INSERT OR IGNORE INTO _schema_migrations (version, name, applied_at)
+            VALUES (6, 'phase_7_reminders_desktop', datetime('now'));
             ",
         )?;
         tx.commit()?;

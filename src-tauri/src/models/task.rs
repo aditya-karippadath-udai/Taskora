@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::models::reminder::ReminderTemplate;
 use crate::models::Label;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +82,8 @@ pub struct CreateTaskInput {
     pub subtasks: Option<Vec<String>>,
     #[serde(default)]
     pub label_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub reminders: Option<Vec<ReminderTemplate>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

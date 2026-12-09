@@ -63,6 +63,10 @@ pub fn extract_title(original: &str, consumed_ranges: &[Range<usize>]) -> (Strin
         }
     }
 
+    if !merged.is_empty() && cleaned.to_ascii_lowercase().starts_with("to ") && cleaned.len() > 3 {
+        cleaned = cleaned[3..].trim().to_string();
+    }
+
     // Trim dangling trailing connector words ONLY if metadata was actually stripped
     if !merged.is_empty() {
         loop {

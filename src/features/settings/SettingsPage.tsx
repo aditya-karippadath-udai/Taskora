@@ -1,7 +1,19 @@
 import {useEffect, useState} from 'react';
 import {useSearchParams} from 'react-router-dom';
 import {toast} from 'sonner';
-import {Bell, Database, Info, Laptop, Moon, Palette, RefreshCw, Settings2, Sun} from 'lucide-react';
+import {
+  Bell,
+  Database,
+  Info,
+  Laptop,
+  Minimize2,
+  MonitorCog,
+  Moon,
+  Palette,
+  RefreshCw,
+  Settings2,
+  Sun,
+} from 'lucide-react';
 import {PageHeader} from '@/components/common/page-header';
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
@@ -16,6 +28,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {NotificationSettings} from '@/features/settings/components/NotificationSettings';
+import {ReminderSettings} from '@/features/settings/components/ReminderSettings';
+import {desktopService} from '@/features/reminders/services/desktopService';
+import {useReminderStore} from '@/features/reminders/stores/reminderStore';
+import type {NotificationCloseBehavior} from '@/features/reminders/types/notification';
 import {useThemeStore} from '@/stores/themeStore';
 import {useSidebarStore} from '@/stores/sidebarStore';
 import {useUIStore} from '@/stores/uiStore';
@@ -83,6 +100,16 @@ export function SettingsPage() {
   const compactMode = useUIStore((state) => state.compactMode);
   const setCompactMode = useUIStore((state) => state.setCompactMode);
 
+  const reminderSettings = useReminderStore((state) => state.settings);
+  const loadReminderSettings = useReminderStore((state) => state.loadSettings);
+  const updateReminderSettings = useReminderStore((state) => state.updateSettings);
+  const desktopCapabilities = useReminderStore((state) => state.desktopCapabilities);
+  const autostartStatus = useReminderStore((state) => state.autostartStatus);
+  const loadDesktopStatus = useReminderStore((state) => state.loadDesktopStatus);
+  const setAutostart = useReminderStore((state) => state.setAutostart);
+
+  const [autostartBusy, setAutostartBusy] = useState(false);
+
   const {
     health,
     isLoading: isHealthLoading,
@@ -90,10 +117,63 @@ export function SettingsPage() {
     refresh: refreshHealth,
   } = useBackendHealth();
 
+  useEffect(() => {
+    if (activeTab === 'general') {
+      if (!reminderSettings) {
+        void loadReminderSettings();
+      }
+      if (!desktopCapabilities || !autostartStatus) {
+        void loadDesktopStatus();
+      }
+    }
+  }, [
+    activeTab,
+    reminderSettings,
+    desktopCapabilities,
+    autostartStatus,
+    loadReminderSettings,
+    loadDesktopStatus,
+  ]);
+
   const handleTabChange = (value: string) => {
     const nextTab = value as SettingsTab;
     setActiveTab(nextTab);
     setSearchParams({tab: nextTab}, {replace: true});
+  };
+
+  const handleAutostartToggle = async (checked: boolean) => {
+    setAutostartBusy(true);
+    try {
+      const status = await setAutostart(checked);
+      toast.success(
+        status.enabled ? 'Launch on system startup enabled' : 'Launch on system startup disabled',
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to update startup preference.');
+    } finally {
+      setAutostartBusy(false);
+    }
+  };
+
+  const handleCloseBehaviorChange = async (value: string) => {
+    try {
+      await updateReminderSettings({closeBehavior: value as NotificationCloseBehavior});
+      toast.success(
+        value === 'minimize_to_tray'
+          ? 'Window close will minimize Taskora to the system tray'
+          : 'Window close will exit Taskora',
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to update close behavior.');
+    }
+  };
+
+  const handleMinimizeToTray = async () => {
+    try {
+      await desktopService.minimizeToTray();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to minimize to tray.');
+    }
   };
 
   const themeOptions: {id: ThemeMode; label: string; description: string; icon: typeof Sun}[] = [
@@ -121,8 +201,7 @@ export function SettingsPage() {
     <div className="space-y-6 pb-8">
       <PageHeader
         title="Settings"
-        description="Configure appearance, workspace preferences, and desktop storage diagnostics."
-        meta="Preferences marked as not implemented are scoped for subsequent development phases"
+        description="Configure appearance, desktop integration, reminder schedules, and local storage diagnostics."
       />
 
       <Tabs value={activeTab} onValueChange={handleTabChange}>
@@ -241,7 +320,6 @@ export function SettingsPage() {
               <SettingRow
                 title="Compact Navigation Density"
                 description="Reduce vertical padding on sidebar navigation items."
-                statusText="Phase 1 UI preference"
                 control={
                   <Switch
                     checked={compactMode}
@@ -255,20 +333,71 @@ export function SettingsPage() {
         </TabsContent>
 
         {/* General */}
-        <TabsContent value="general">
+        <TabsContent value="general" className="space-y-6">
           <Card>
             <CardHeader>
-              <CardTitle>General Desktop Preferences</CardTitle>
+              <CardTitle>Desktop Startup & System Tray</CardTitle>
               <CardDescription>
-                Desktop startup, tray behavior, and localization controls are planned for later
-                phases and are shown here as disabled placeholders.
+                Configure background execution, tray behavior, and OS startup integration for Ubuntu
+                Linux and Windows.
               </CardDescription>
             </CardHeader>
             <CardContent className="divide-y divide-border-subtle pt-0">
               <SettingRow
+                title="Launch on System Startup"
+                description={
+                  autostartStatus?.note ??
+                  'Automatically start Taskora in the background when signing into Ubuntu or Windows.'
+                }
+                statusText={autostartStatus?.mechanism}
+                control={
+                  <Switch
+                    checked={autostartStatus?.enabled ?? reminderSettings?.launchOnStartup ?? false}
+                    disabled={autostartBusy}
+                    onCheckedChange={(checked) => void handleAutostartToggle(checked)}
+                    aria-label="Launch on System Startup"
+                  />
+                }
+              />
+              <SettingRow
+                title="When Closing Taskora"
+                description="Choose whether closing the window exits completely or keeps reminder scheduling alive in the system tray."
+                control={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select
+                      value={reminderSettings?.closeBehavior ?? 'minimize_to_tray'}
+                      onValueChange={(value) => void handleCloseBehaviorChange(value)}
+                    >
+                      <SelectTrigger className="w-52" aria-label="When Closing Taskora">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="minimize_to_tray">Minimize to system tray</SelectItem>
+                        <SelectItem value="exit">Exit application</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={!desktopCapabilities?.traySupported}
+                      onClick={() => void handleMinimizeToTray()}
+                      title={
+                        desktopCapabilities?.traySupported
+                          ? 'Hide window to system tray'
+                          : 'System tray requires the Tauri desktop runtime'
+                      }
+                    >
+                      <Minimize2 className="h-3.5 w-3.5 mr-1" />
+                      Minimize to Tray
+                    </Button>
+                  </div>
+                }
+              />
+              <SettingRow
                 title="Application Language"
-                description="Choose the display language for Taskora menus and dates."
-                statusText="Not implemented · Planned for later phase"
+                description="Display language for Taskora menus, shortcuts, and natural-language parsing."
+                statusText="English (US) default"
                 control={
                   <Select disabled defaultValue="en-US">
                     <SelectTrigger className="w-44">
@@ -280,88 +409,87 @@ export function SettingsPage() {
                   </Select>
                 }
               />
-              <SettingRow
-                title="Launch on System Startup"
-                description="Automatically open Taskora when signing into Ubuntu or Windows."
-                statusText="Not implemented · Planned for later phase"
-                control={<Switch disabled checked={false} aria-label="Launch on System Startup" />}
-              />
-              <SettingRow
-                title="Minimize to System Tray"
-                description="Keep Taskora accessible from the desktop notification tray when closed."
-                statusText="Not implemented · Planned for later phase"
-                control={<Switch disabled checked={false} aria-label="Minimize to System Tray" />}
-              />
-              <SettingRow
-                title="Default Startup View"
-                description="Choose which section opens when Taskora launches."
-                statusText="Not implemented · Planned for later phase"
-                control={
-                  <Select disabled defaultValue="dashboard">
-                    <SelectTrigger className="w-44">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="dashboard">Dashboard</SelectItem>
-                    </SelectContent>
-                  </Select>
-                }
-              />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <MonitorCog className="h-4 w-4 text-accent-primary" />
+                Platform Desktop Capabilities
+              </CardTitle>
+              <CardDescription>
+                Runtime capability report for system tray, close-to-tray, autostart, single-instance
+                focus, and OS notifications.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {!desktopCapabilities ? (
+                <LoadingIndicator label="Detecting desktop capabilities..." />
+              ) : (
+                <>
+                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="flex items-center justify-between rounded-lg border border-border-default bg-surface-secondary/40 px-3 py-2.5 text-xs">
+                      <span className="text-content-secondary">Platform</span>
+                      <span className="font-medium capitalize text-content-main">
+                        {desktopCapabilities.platform}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg border border-border-default bg-surface-secondary/40 px-3 py-2.5 text-xs">
+                      <span className="text-content-secondary">System Tray</span>
+                      <Badge variant={desktopCapabilities.traySupported ? 'success' : 'neutral'}>
+                        {desktopCapabilities.traySupported ? 'Supported' : 'Desktop Only'}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg border border-border-default bg-surface-secondary/40 px-3 py-2.5 text-xs">
+                      <span className="text-content-secondary">Close to Tray</span>
+                      <Badge
+                        variant={desktopCapabilities.closeToTraySupported ? 'success' : 'neutral'}
+                      >
+                        {desktopCapabilities.closeToTraySupported ? 'Supported' : 'Desktop Only'}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg border border-border-default bg-surface-secondary/40 px-3 py-2.5 text-xs">
+                      <span className="text-content-secondary">Autostart</span>
+                      <Badge
+                        variant={desktopCapabilities.autostartSupported ? 'success' : 'neutral'}
+                      >
+                        {desktopCapabilities.autostartSupported ? 'Supported' : 'Desktop Only'}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg border border-border-default bg-surface-secondary/40 px-3 py-2.5 text-xs">
+                      <span className="text-content-secondary">Single Instance</span>
+                      <Badge
+                        variant={
+                          desktopCapabilities.singleInstanceSupported ? 'success' : 'neutral'
+                        }
+                      >
+                        {desktopCapabilities.singleInstanceSupported ? 'Active' : 'Desktop Only'}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg border border-border-default bg-surface-secondary/40 px-3 py-2.5 text-xs">
+                      <span className="text-content-secondary">In-App Action Banner</span>
+                      <Badge variant="success">Active</Badge>
+                    </div>
+                  </div>
+
+                  {desktopCapabilities.notes.length > 0 && (
+                    <ul className="space-y-1.5 rounded-lg border border-border-default bg-surface-secondary/30 p-3 text-xs leading-relaxed text-content-secondary">
+                      {desktopCapabilities.notes.map((note) => (
+                        <li key={note}>{note}</li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
 
         {/* Notifications */}
-        <TabsContent value="notifications">
-          <Card>
-            <CardHeader>
-              <CardTitle>Notifications & Reminders</CardTitle>
-              <CardDescription>
-                Native desktop notifications and task reminder schedules will be implemented in a
-                future phase.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="divide-y divide-border-subtle pt-0">
-              <SettingRow
-                title="Enable Desktop Notifications"
-                description="Display native OS alerts for upcoming due dates and scheduled tasks."
-                statusText="Not implemented · Planned for Phase 3"
-                control={
-                  <Switch disabled checked={false} aria-label="Enable Desktop Notifications" />
-                }
-              />
-              <SettingRow
-                title="Notification Sound"
-                description="Play a subtle chime when desktop reminders trigger."
-                statusText="Not implemented · Planned for Phase 3"
-                control={
-                  <Select disabled defaultValue="none">
-                    <SelectTrigger className="w-44">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">Default (Chime)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                }
-              />
-              <SettingRow
-                title="Default Reminder Lead Time"
-                description="How early to notify before a scheduled due time."
-                statusText="Not implemented · Planned for Phase 3"
-                control={
-                  <Select disabled defaultValue="15m">
-                    <SelectTrigger className="w-44">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="15m">15 minutes before</SelectItem>
-                    </SelectContent>
-                  </Select>
-                }
-              />
-            </CardContent>
-          </Card>
+        <TabsContent value="notifications" className="space-y-6">
+          <NotificationSettings />
+          <ReminderSettings />
         </TabsContent>
 
         {/* Data & Storage */}

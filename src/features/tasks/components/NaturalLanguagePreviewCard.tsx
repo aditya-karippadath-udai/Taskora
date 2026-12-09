@@ -35,6 +35,11 @@ import {
 import {projectService} from '@/features/projects/services/projectService';
 import type {Section} from '@/features/projects/types/project';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
+import {
+  ReminderConfigSection,
+  formatReminderLabel,
+} from '@/features/reminders/components/ReminderConfigSection';
+import type {ReminderTemplate} from '@/features/reminders/types/reminder';
 import type {TaskPriority} from '@/features/tasks/types/task';
 import type {ParsedTask} from '@/features/tasks/types/parsedTask';
 
@@ -145,6 +150,16 @@ export function NaturalLanguagePreviewCard({
       label: 'Repeat',
       value: parsed.recurrence.summary,
       conf: formatConfidencePercent(parsed.confidence.recurrence ?? null),
+    });
+  }
+  const parsedRemindersList = parsed.reminders ?? [];
+  if (parsedRemindersList.length > 0) {
+    detectedMetrics.push({
+      label: 'Reminders',
+      value: parsedRemindersList
+        .map((r) => formatReminderLabel(r.reminderType, r.relativeOffsetMinutes, r.triggerAt))
+        .join(', '),
+      conf: formatConfidencePercent(parsed.confidence.reminders ?? null),
     });
   }
 
@@ -603,6 +618,39 @@ export function NaturalLanguagePreviewCard({
             }
           />
         )}
+      </div>
+
+      {/* Reminders */}
+      <div className="border-t border-border-subtle pt-2">
+        <ReminderConfigSection
+          mode="draft"
+          compact
+          dueDate={parsed.dueDate}
+          dueTime={parsed.dueTime}
+          allowRelativeWithoutDueDate={Boolean(parsed.recurrence)}
+          templates={parsedRemindersList.map((r): ReminderTemplate => ({
+            reminderType: r.reminderType,
+            relativeOffsetMinutes: r.relativeOffsetMinutes,
+            triggerAt: r.triggerAt,
+            isEnabled: true,
+          }))}
+          onChange={(nextTemplates) =>
+            onChange({
+              ...parsed,
+              reminders: nextTemplates.map((tpl) => ({
+                reminderType: tpl.reminderType,
+                relativeOffsetMinutes: tpl.relativeOffsetMinutes,
+                triggerAt: tpl.triggerAt,
+                label: formatReminderLabel(
+                  tpl.reminderType,
+                  tpl.relativeOffsetMinutes,
+                  tpl.triggerAt,
+                ),
+                confidence: 1,
+              })),
+            })
+          }
+        />
       </div>
 
       {/* Subtasks */}

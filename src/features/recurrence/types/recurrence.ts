@@ -1,3 +1,4 @@
+import type {ReminderTemplate} from '@/features/reminders/types/reminder';
 import type {Task, TaskPriority} from '@/features/tasks/types/task';
 
 export type RecurrenceFrequency = 'daily' | 'weekly' | 'monthly' | 'yearly';
@@ -41,6 +42,7 @@ export interface RecurrenceRule {
   lastGeneratedDate: string | null;
   generatedCount: number;
   isActive: boolean;
+  defaultReminders: ReminderTemplate[];
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -81,6 +83,7 @@ export interface CreateRecurrenceRuleInput {
   monthlyPolicy?: MonthlyPolicy;
   endCondition?: EndCondition;
   timezone?: string;
+  defaultReminders?: ReminderTemplate[];
   windowDays?: number;
   todayDate?: string;
 }
@@ -113,6 +116,7 @@ export interface UpdateRecurrenceRuleInput {
   weekdayOfMonth?: number | null;
   monthlyPolicy?: MonthlyPolicy;
   endCondition?: EndCondition;
+  defaultReminders?: ReminderTemplate[];
   overwriteModified?: boolean;
   todayDate?: string;
   windowDays?: number;

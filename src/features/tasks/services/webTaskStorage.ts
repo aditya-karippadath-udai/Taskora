@@ -40,6 +40,15 @@ import {
   writeTaskRecurrenceLinks,
   writeTasks,
 } from '@/services/webStorageCore';
+import {
+  cancelPendingRemindersForTaskWeb,
+  createRemindersForTaskWeb,
+  purgeRemindersForTasksWeb,
+  recalculateRelativeRemindersForTaskWeb,
+  sanitizeReminderTemplatesWeb,
+  softDeleteRemindersForTaskWeb,
+  utcNowIso,
+} from '@/features/reminders/services/webReminderHelpers';
 
 function validateParentRelation(tasks: Task[], taskId: string | null, parentId: string): void {
   if (taskId && taskId === parentId) {
@@ -163,6 +172,8 @@ export function createTaskInternalWeb(
     isRecurrenceModified: false,
   };
 
+  const reminderTemplates = input.reminders ? sanitizeReminderTemplatesWeb(input.reminders) : [];
+
   tasks.push(newTask);
   addActivity(newTask.id, 'created', `Created task "${newTask.title}"`, now);
 
@@ -212,6 +223,9 @@ export function createTaskInternalWeb(
   }
 
   writeTasks(tasks);
+  if (reminderTemplates.length > 0) {
+    createRemindersForTaskWeb(newTask, reminderTemplates, utcNowIso());
+  }
   return hydrateTask(tasks, newTask);
 }
 
@@ -383,6 +397,7 @@ export const webTaskStorage = {
     const existing = {...tasks[index]};
     const prevPriority = existing.priority;
     const prevDueDate = existing.dueDate;
+    const prevDueTime = existing.dueTime;
     const prevProjectId = existing.projectId;
 
     if (input.title !== undefined) {
@@ -448,6 +463,10 @@ export const webTaskStorage = {
     }
 
     writeTasks(nextTasks);
+
+    if (existing.dueDate !== prevDueDate || existing.dueTime !== prevDueTime) {
+      recalculateRelativeRemindersForTaskWeb(existing, utcNowIso());
+    }
 
     if (input.labelIds !== undefined) {
       syncTaskLabelsWeb(existing.id, input.labelIds, now);
@@ -558,6 +577,7 @@ export const webTaskStorage = {
     };
     tasks[index] = updated;
     writeTasks(tasks);
+    cancelPendingRemindersForTaskWeb(updated.id, utcNowIso());
     addActivity(updated.id, 'completed', `Completed "${updated.title}"`, now);
     return hydrateTask(tasks, updated);
   },
@@ -596,6 +616,10 @@ export const webTaskStorage = {
       ids.has(t.id) && t.deletedAt === null ? {...t, deletedAt: now, updatedAt: now} : t,
     );
     writeTasks(updated);
+    const remNow = utcNowIso();
+    for (const delId of ids) {
+      softDeleteRemindersForTaskWeb(delId, remNow);
+    }
     addActivity(target.id, 'deleted', `Moved "${target.title}" to Trash`, now);
   },
 
@@ -655,6 +679,7 @@ export const webTaskStorage = {
     writeTaskLabelLinks(readTaskLabelLinks().filter((link) => !ids.has(link.taskId)));
     writeTaskRecurrenceLinks(readTaskRecurrenceLinks().filter((link) => !ids.has(link.taskId)));
     writeActivities(readActivities().filter((a) => !ids.has(a.taskId)));
+    purgeRemindersForTasksWeb(ids);
   },
 
   createSubtask(input: CreateSubtaskInput): Task {
@@ -1010,6 +1035,12 @@ export const webTaskStorage = {
       };
     });
     writeTasks(nextTasks);
+    if (completed) {
+      const remNow = utcNowIso();
+      for (const id of taskIds) {
+        cancelPendingRemindersForTaskWeb(id, remNow);
+      }
+    }
 
     const links = readTaskLabelLinks();
     const labels = readLabels();
@@ -1070,6 +1101,14 @@ export const webTaskStorage = {
       };
     });
     writeTasks(nextTasks);
+    if (validatedDueDate !== undefined) {
+      const remNow = utcNowIso();
+      for (const task of nextTasks) {
+        if (idSet.has(task.id) && task.deletedAt === null) {
+          recalculateRelativeRemindersForTaskWeb(task, remNow);
+        }
+      }
+    }
 
     if (
       (input.addLabelIds && input.addLabelIds.length > 0) ||
@@ -1126,6 +1165,10 @@ export const webTaskStorage = {
       allIds.has(t.id) && t.deletedAt === null ? {...t, deletedAt: now, updatedAt: now} : t,
     );
     writeTasks(updated);
+    const remNow = utcNowIso();
+    for (const delId of allIds) {
+      softDeleteRemindersForTaskWeb(delId, remNow);
+    }
     for (const id of taskIds) {
       const target = tasks.find((t) => t.id === id);
       if (target) {

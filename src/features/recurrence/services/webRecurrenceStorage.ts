@@ -47,6 +47,15 @@ import {
   writeTaskRecurrenceLinks,
   writeTasks,
 } from '@/services/webStorageCore';
+import {
+  cancelPendingRemindersForTaskWeb,
+  purgeRemindersForTasksWeb,
+  recalculateRelativeRemindersForTaskWeb,
+  sanitizeReminderTemplatesWeb,
+  softDeleteRemindersForTaskWeb,
+  syncOccurrenceRemindersForTaskWeb,
+  utcNowIso,
+} from '@/features/reminders/services/webReminderHelpers';
 
 export const DEFAULT_ROLLING_WINDOW_DAYS = 30;
 const MAX_OCCURRENCES_PER_PASS = 366;
@@ -157,6 +166,7 @@ function generateOccurrencesForRuleWeb(
         sectionId: rule.sectionId,
         subtasks: rule.subtasks.length > 0 ? rule.subtasks : undefined,
         labelIds: rule.labelIds.length > 0 ? rule.labelIds : undefined,
+        reminders: rule.defaultReminders.length > 0 ? rule.defaultReminders : undefined,
       },
       {
         recurrenceRuleId: rule.id,
@@ -265,9 +275,10 @@ function applyTemplateToTaskWeb(
   now: string,
 ): Task[] {
   const descendants = new Set(collectDescendantIds(tasks, taskId));
+  let updatedOccurrenceTask: Task | undefined;
   const nextTasks = tasks.map((t) => {
     if (t.id === taskId) {
-      return {
+      updatedOccurrenceTask = {
         ...t,
         title: rule.titleTemplate,
         description: rule.descriptionTemplate,
@@ -279,6 +290,7 @@ function applyTemplateToTaskWeb(
         isFavorite: rule.isFavorite,
         updatedAt: now,
       };
+      return updatedOccurrenceTask;
     }
     if (descendants.has(t.id)) {
       return {
@@ -292,6 +304,9 @@ function applyTemplateToTaskWeb(
   });
 
   syncTaskLabelsWeb(taskId, rule.labelIds, now);
+  if (updatedOccurrenceTask) {
+    syncOccurrenceRemindersForTaskWeb(updatedOccurrenceTask, rule.defaultReminders, utcNowIso());
+  }
   return nextTasks;
 }
 
@@ -309,6 +324,7 @@ export const webRecurrenceStorage = {
 
     validateProjectAndSectionScope(projectId, sectionId);
     const labelIds = validateLabelIdsWeb(input.labelIds ?? []);
+    const defaultReminders = sanitizeReminderTemplatesWeb(input.defaultReminders);
 
     const validated = validateAndNormalizeSpec({
       frequency: input.frequency,
@@ -364,6 +380,7 @@ export const webRecurrenceStorage = {
       lastGeneratedDate: null,
       generatedCount: 0,
       isActive: true,
+      defaultReminders,
       createdAt: now,
       updatedAt: now,
       deletedAt: null,
@@ -423,6 +440,10 @@ export const webRecurrenceStorage = {
 
     const nextLabelIds =
       input.labelIds !== undefined ? validateLabelIdsWeb(input.labelIds) : existing.labelIds;
+    const nextDefaultReminders =
+      input.defaultReminders !== undefined
+        ? sanitizeReminderTemplatesWeb(input.defaultReminders)
+        : existing.defaultReminders;
 
     const nextFrequency = input.frequency ?? existing.frequency;
     const nextInterval = input.interval ?? existing.interval;
@@ -510,6 +531,7 @@ export const webRecurrenceStorage = {
       ruleSummary: formatRuleSummary(spec),
       status: scheduleChanged && existing.status === 'completed' ? 'active' : existing.status,
       isActive: scheduleChanged && existing.status === 'completed' ? true : existing.isActive,
+      defaultReminders: nextDefaultReminders,
       updatedAt: now,
     };
 
@@ -538,6 +560,7 @@ export const webRecurrenceStorage = {
         tasks = tasks.filter((t) => !removeTaskIds.has(t.id));
         writeTasks(tasks);
         writeTaskRecurrenceLinks(allLinks.filter((l) => !removeTaskIds.has(l.taskId)));
+        purgeRemindersForTasksWeb(removeTaskIds);
       }
     } else {
       let nextLinks = [...allLinks];
@@ -735,6 +758,7 @@ export const webRecurrenceStorage = {
     };
     const nextTasks = tasks.map((t, i) => (i === idx ? completedTask : t));
     writeTasks(nextTasks);
+    cancelPendingRemindersForTaskWeb(completedTask.id, utcNowIso());
     addActivity(
       completedTask.id,
       'completed',
@@ -821,6 +845,7 @@ export const webRecurrenceStorage = {
           allLinks.map((l) => (l.taskId === target.id ? {...l, isIndividuallyModified: true} : l)),
         );
       }
+      recalculateRelativeRemindersForTaskWeb(target, utcNowIso());
       addActivity(target.id, 'updated', 'Edited recurring occurrence', now);
       return hydrateTask(readTasks(), target);
     }
@@ -1024,6 +1049,10 @@ export const webRecurrenceStorage = {
           ids.has(t.id) && t.deletedAt === null ? {...t, deletedAt: now, updatedAt: now} : t,
         ),
       );
+      const remNow = utcNowIso();
+      for (const delId of ids) {
+        softDeleteRemindersForTaskWeb(delId, remNow);
+      }
       addActivity(target.id, 'deleted', `Moved "${target.title}" to Trash`, now);
       return;
     }
@@ -1078,6 +1107,10 @@ export const webRecurrenceStorage = {
           deleteIds.has(t.id) && t.deletedAt === null ? {...t, deletedAt: now, updatedAt: now} : t,
         ),
       );
+      const remNow = utcNowIso();
+      for (const delId of deleteIds) {
+        softDeleteRemindersForTaskWeb(delId, remNow);
+      }
       writeRecurrenceRules(rules.map((r) => (r.id === updatedRule.id ? updatedRule : r)));
     } else {
       // entire_series: preserve completed history, soft-delete todo tasks
@@ -1095,6 +1128,10 @@ export const webRecurrenceStorage = {
           deleteIds.has(t.id) && t.deletedAt === null ? {...t, deletedAt: now, updatedAt: now} : t,
         ),
       );
+      const remNow = utcNowIso();
+      for (const delId of deleteIds) {
+        softDeleteRemindersForTaskWeb(delId, remNow);
+      }
       const updatedRule: RecurrenceRule = {
         ...rule,
         status: 'stopped',
@@ -1188,6 +1225,10 @@ export const webRecurrenceStorage = {
               : t,
           ),
         );
+        const remNow = utcNowIso();
+        for (const delId of deleteIds) {
+          softDeleteRemindersForTaskWeb(delId, remNow);
+        }
       }
     }
 
@@ -1222,6 +1263,7 @@ export const webRecurrenceStorage = {
         t.id === taskId ? {...t, isArchived: true, deletedAt: now, updatedAt: now} : t,
       ),
     );
+    softDeleteRemindersForTaskWeb(taskId, utcNowIso());
     addActivity(task.id, 'skipped', `Skipped occurrence for ${link.occurrenceDate}`, now);
 
     const rule = readRecurrenceRules().find(
@@ -1259,6 +1301,7 @@ export const webRecurrenceStorage = {
     };
     const nextTasks = tasks.map((t, i) => (i === idx ? updatedTask : t));
     writeTasks(nextTasks);
+    recalculateRelativeRemindersForTaskWeb(updatedTask, utcNowIso());
 
     const links = readTaskRecurrenceLinks();
     const link = links.find((l) => l.taskId === updatedTask.id);

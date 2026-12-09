@@ -9,6 +9,7 @@ import {TaskEditor} from '@/features/tasks/components/TaskEditor';
 import {RecurrenceDialogsHost} from '@/features/recurrence/components/RecurrenceDialogsHost';
 import {AddProjectModal} from '@/components/navigation/AddProjectModal';
 import {HelpModal} from '@/components/navigation/HelpModal';
+import {NotificationActionHost} from '@/features/reminders/components/NotificationActionHost';
 import {useKeyboardShortcuts} from '@/hooks/useKeyboardShortcuts';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
@@ -69,6 +70,7 @@ export function AppShell() {
       <RecurrenceDialogsHost />
       <AddProjectModal />
       <HelpModal />
+      <NotificationActionHost />
     </div>
   );
 }

@@ -10,6 +10,7 @@ use crate::models::{
     SearchTasksResponse, Task, TaskActivity, TaskStatus, TaskViewPageResult, TaskViewQuery,
     TodayTasksResponse, UpdateSubtaskInput, UpdateTaskInput,
 };
+use crate::services::reminders::{reminder_calculator, reminder_manager};
 
 #[derive(Debug, Error)]
 pub enum TaskServiceError {
@@ -285,10 +286,26 @@ pub(crate) fn create_task_on_connection(
         labels: Vec::new(),
     };
 
+    let reminders_opt = input.reminders;
     task_queries::insert_task(conn, &task)?;
 
     if let Some(ref label_ids) = input.label_ids {
         sync_task_labels(conn, &task.id, label_ids, now)?;
+    }
+
+    if let Some(raw_reminders) = reminders_opt {
+        let templates = reminder_manager::sanitize_reminder_templates(Some(raw_reminders))?;
+        if !templates.is_empty() {
+            if let Some(ref persisted_for_rem) = task_queries::select_task_by_id(conn, &task_id)? {
+                let rem_now = reminder_calculator::utc_now_iso();
+                reminder_manager::create_reminders_for_task_on_conn(
+                    conn,
+                    persisted_for_rem,
+                    &templates,
+                    &rem_now,
+                )?;
+            }
+        }
     }
 
     record_activity(
@@ -448,6 +465,7 @@ pub fn update_task(
 
         let prev_priority = existing.priority;
         let prev_due_date = existing.due_date.clone();
+        let prev_due_time = existing.due_time.clone();
         let prev_title = existing.title.clone();
         let prev_project_id = existing.project_id.clone();
 
@@ -552,6 +570,14 @@ pub fn update_task(
 
         let updated = task_queries::select_task_by_id(&tx, &existing.id)?
             .ok_or(TaskServiceError::Database)?;
+
+        if updated.due_date != prev_due_date || updated.due_time != prev_due_time {
+            let rem_now = reminder_calculator::utc_now_iso();
+            reminder_manager::recalculate_relative_reminders_for_task_on_conn(
+                &tx, &updated, &rem_now,
+            )?;
+        }
+
         tx.commit()?;
         Ok(updated)
     })
@@ -674,6 +700,8 @@ pub fn complete_task(db: &DatabaseState, id: &str) -> Result<Task, TaskServiceEr
 
         let tx = conn.transaction()?;
         task_queries::update_task_record(&tx, &task)?;
+        let rem_now = reminder_calculator::utc_now_iso();
+        reminder_manager::cancel_pending_reminders_for_task_on_conn(&tx, &task.id, &rem_now)?;
         record_activity(
             &tx,
             &task.id,
@@ -724,8 +752,12 @@ pub fn delete_task(db: &DatabaseState, id: &str) -> Result<(), TaskServiceError>
         ids_to_delete.extend(descendants);
 
         let now = utc_now_iso();
+        let rem_now = reminder_calculator::utc_now_iso();
         let tx = conn.transaction()?;
         task_queries::soft_delete_tree(&tx, &ids_to_delete, &now)?;
+        for del_id in &ids_to_delete {
+            reminder_manager::soft_delete_reminders_for_task_on_conn(&tx, del_id, &rem_now)?;
+        }
         record_activity(
             &tx,
             &task.id,
@@ -827,6 +859,7 @@ pub fn create_subtask(
             section_id: None,
             subtasks: None,
             label_ids: None,
+            reminders: None,
         },
     )
 }
@@ -1149,7 +1182,11 @@ pub fn bulk_complete_tasks(
     db.with_connection(|conn| {
         let tx = conn.transaction()?;
         task_queries::bulk_set_completed(&tx, &task_ids, completed, &now)?;
+        let rem_now = reminder_calculator::utc_now_iso();
         for id in &task_ids {
+            if completed {
+                reminder_manager::cancel_pending_reminders_for_task_on_conn(&tx, id, &rem_now)?;
+            }
             if let Some(task) = task_queries::select_task_by_id(&tx, id)? {
                 let (event_type, desc) = if completed {
                     ("completed", format!("Completed \"{}\"", task.title))
@@ -1237,6 +1274,15 @@ pub fn bulk_update_tasks(
             existing.updated_at = now.clone();
             task_queries::update_task_record(&tx, &existing)?;
 
+            if validated_due_date.is_some() {
+                let rem_now = reminder_calculator::utc_now_iso();
+                reminder_manager::recalculate_relative_reminders_for_task_on_conn(
+                    &tx,
+                    &existing,
+                    &rem_now,
+                )?;
+            }
+
             if let Some(ref add_labels) = input.add_label_ids {
                 for lid in add_labels {
                     let trimmed = lid.trim();
@@ -1271,6 +1317,7 @@ pub fn bulk_delete_tasks(db: &DatabaseState, task_ids: Vec<String>) -> Result<()
         return Ok(());
     }
     let now = utc_now_iso();
+    let rem_now = reminder_calculator::utc_now_iso();
     db.with_connection(|conn| {
         let tx = conn.transaction()?;
         for id in &task_ids {
@@ -1281,6 +1328,9 @@ pub fn bulk_delete_tasks(db: &DatabaseState, task_ids: Vec<String>) -> Result<()
                 let mut tree = vec![task.id.clone()];
                 tree.extend(task_queries::select_descendant_ids(&tx, &task.id)?);
                 task_queries::soft_delete_tree(&tx, &tree, &now)?;
+                for del_id in &tree {
+                    reminder_manager::soft_delete_reminders_for_task_on_conn(&tx, del_id, &rem_now)?;
+                }
                 record_activity(
                     &tx,
                     &task.id,
@@ -1315,6 +1365,7 @@ mod tests {
             section_id: None,
             subtasks: None,
             label_ids: None,
+            reminders: None,
         }
     }
 

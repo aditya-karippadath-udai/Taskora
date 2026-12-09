@@ -42,6 +42,7 @@ import {TaskCheckbox} from '@/features/tasks/components/TaskCheckbox';
 import {TaskPriorityIndicator} from '@/features/tasks/components/TaskPriority';
 import {TaskDescription} from '@/features/tasks/components/TaskDescription';
 import {SubtaskList} from '@/features/tasks/components/SubtaskList';
+import {ReminderConfigSection} from '@/features/reminders/components/ReminderConfigSection';
 import {LabelMultiSelect} from '@/features/labels/components/LabelMultiSelect';
 import {useLabelStore} from '@/features/labels/stores/labelStore';
 import {projectService} from '@/features/projects/services/projectService';
@@ -768,6 +769,15 @@ export function TaskDetails({task}: {task: Task}) {
           compact
         />
       </div>
+
+      {/* Reminders */}
+      <ReminderConfigSection
+        mode="task"
+        taskId={task.id}
+        dueDate={task.dueDate}
+        dueTime={task.dueTime}
+        taskCompleted={isCompleted}
+      />
 
       {/* Subtasks */}
       <div className="rounded-lg border border-border-default bg-surface-card p-3.5">

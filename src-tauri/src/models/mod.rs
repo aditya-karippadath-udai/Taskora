@@ -1,16 +1,25 @@
 pub mod label;
+pub mod notification;
 pub mod parsed_task;
 pub mod project;
 pub mod recurrence;
+pub mod reminder;
 pub mod system;
 pub mod task;
 pub mod workspace;
 
 pub use crate::models::system::{AppRuntimeInfo, HealthCheckResponse};
 pub use label::{CreateLabelInput, Label, UpdateLabelInput};
+pub use notification::{
+    AutostartStatus, DesktopCapabilities, DispatchResult, MissedReminderPolicy,
+    NotificationActionInput, NotificationActionType, NotificationCloseBehavior,
+    NotificationHistoryItem, NotificationHistoryPage, NotificationHistoryQuery,
+    NotificationPermissionStatus, NotificationSettings, TriggeredReminderEvent,
+    UpdateNotificationSettingsInput,
+};
 pub use parsed_task::{
     ApplyNaturalLanguageUpdateInput, DateOrder, LabelCandidate, NaturalLanguageUpdateChange,
-    NaturalLanguageUpdatePreview, ParseContextInput, ParsedConfidence, ParsedTask,
+    NaturalLanguageUpdatePreview, ParseContextInput, ParsedConfidence, ParsedReminder, ParsedTask,
     ProjectCandidate, SectionCandidate,
 };
 pub use project::{
@@ -25,6 +34,10 @@ pub use recurrence::{
     RecurrencePreviewRequest, RecurrencePreviewResponse, RecurrenceRule, RecurrenceStatus,
     RescheduleOccurrenceInput, SeriesOccurrenceItem, SeriesOccurrencesResponse,
     TaskRecurrenceLink, UpdateRecurrenceRuleInput,
+};
+pub use reminder::{
+    CreateReminderInput, Reminder, ReminderStatus, ReminderTemplate, ReminderType,
+    SnoozeReminderInput, UpcomingReminderItem, UpcomingRemindersQuery, UpdateReminderInput,
 };
 pub use task::{
     CreateSubtaskInput, CreateTaskInput, ReorderTasksInput, SearchTasksResponse, Task,

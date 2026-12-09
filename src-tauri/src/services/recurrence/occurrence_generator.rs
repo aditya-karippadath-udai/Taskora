@@ -95,6 +95,12 @@ pub fn generate_occurrences_for_rule_on_conn(
             Some(rule.label_ids.clone())
         };
 
+        let reminders_opt = if rule.default_reminders.is_empty() {
+            None
+        } else {
+            Some(rule.default_reminders.clone())
+        };
+
         let created = task_service::create_task_on_connection(
             conn,
             CreateTaskInput {
@@ -111,6 +117,7 @@ pub fn generate_occurrences_for_rule_on_conn(
                 section_id: rule.section_id.clone(),
                 subtasks: subtasks_opt,
                 label_ids: labels_opt,
+                reminders: reminders_opt,
             },
             Some(rule.id.clone()),
             Some(date_str.clone()),

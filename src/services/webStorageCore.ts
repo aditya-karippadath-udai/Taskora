@@ -2,6 +2,11 @@ import type {Label} from '@/features/labels/types/label';
 import type {Project, ProjectTemplate, Section} from '@/features/projects/types/project';
 import type {RecurrenceRule, TaskRecurrenceLink} from '@/features/recurrence/types/recurrence';
 import type {
+  NotificationHistoryItem,
+  NotificationSettings,
+} from '@/features/reminders/types/notification';
+import type {Reminder} from '@/features/reminders/types/reminder';
+import type {
   RecentSearchItem,
   SavedFilter,
   Task,
@@ -22,6 +27,9 @@ export const STORAGE_KEYS = {
   SAVED_FILTERS: 'taskora-web-saved-filters-v1',
   RECURRENCE_RULES: 'taskora-web-recurrence-rules-v1',
   TASK_RECURRENCE: 'taskora-web-task-recurrence-v1',
+  REMINDERS: 'taskora-web-reminders-v1',
+  NOTIFICATION_HISTORY: 'taskora-web-notification-history-v1',
+  NOTIFICATION_SETTINGS: 'taskora-web-notification-settings-v1',
 } as const;
 
 export interface TaskLabelLink {
@@ -230,7 +238,10 @@ export function writeSavedFilters(filters: SavedFilter[]): void {
 }
 
 export function readRecurrenceRules(): RecurrenceRule[] {
-  return readArray<RecurrenceRule>(STORAGE_KEYS.RECURRENCE_RULES);
+  return readArray<RecurrenceRule>(STORAGE_KEYS.RECURRENCE_RULES).map((rule) => ({
+    ...rule,
+    defaultReminders: Array.isArray(rule.defaultReminders) ? rule.defaultReminders : [],
+  }));
 }
 
 export function writeRecurrenceRules(rules: RecurrenceRule[]): void {
@@ -243,6 +254,49 @@ export function readTaskRecurrenceLinks(): TaskRecurrenceLink[] {
 
 export function writeTaskRecurrenceLinks(links: TaskRecurrenceLink[]): void {
   writeArray(STORAGE_KEYS.TASK_RECURRENCE, links);
+}
+
+export function readReminders(): Reminder[] {
+  return readArray<Reminder>(STORAGE_KEYS.REMINDERS);
+}
+
+export function writeReminders(reminders: Reminder[]): void {
+  writeArray(STORAGE_KEYS.REMINDERS, reminders);
+}
+
+export function readNotificationHistory(): NotificationHistoryItem[] {
+  return readArray<NotificationHistoryItem>(STORAGE_KEYS.NOTIFICATION_HISTORY);
+}
+
+export function writeNotificationHistory(items: NotificationHistoryItem[]): void {
+  writeArray(STORAGE_KEYS.NOTIFICATION_HISTORY, items);
+}
+
+export function readStoredNotificationSettings(): Partial<NotificationSettings> | null {
+  const storage = getLocalStorage();
+  if (!storage) {
+    return null;
+  }
+  try {
+    const raw = storage.getItem(STORAGE_KEYS.NOTIFICATION_SETTINGS);
+    if (!raw) {
+      return null;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Partial<NotificationSettings>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredNotificationSettings(settings: NotificationSettings): void {
+  const storage = getLocalStorage();
+  if (!storage) {
+    return;
+  }
+  storage.setItem(STORAGE_KEYS.NOTIFICATION_SETTINGS, JSON.stringify(settings));
 }
 
 export function readViewPreferencesMap(): Record<string, ViewPreferences> {

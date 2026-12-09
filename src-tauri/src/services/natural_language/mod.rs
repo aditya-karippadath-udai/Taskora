@@ -5,6 +5,7 @@ pub mod label_parser;
 pub mod parser;
 pub mod priority_parser;
 pub mod project_parser;
+pub mod reminder_parser;
 pub mod time_parser;
 pub mod title_extractor;
 
@@ -705,6 +706,7 @@ mod tests {
                 section_id: parsed.section_id,
                 subtasks: Some(parsed.subtasks),
                 label_ids: Some(parsed.label_ids),
+                reminders: None,
             },
         )
         .expect("persist parsed task");
@@ -874,6 +876,7 @@ mod tests {
                 timezone: None,
                 window_days: Some(30),
                 today_date: Some("2026-12-06".to_string()),
+                default_reminders: None,
             },
         )
         .expect("create rule from parsed task");
@@ -885,5 +888,85 @@ mod tests {
             .all(|t| t.title == "Submit timesheets" && t.is_recurring));
 
         invalidate_reference_cache();
+    }
+
+    #[test]
+    fn reminder_expressions_parsing_and_ambiguity() {
+        use crate::models::ReminderType;
+
+        let refs = sample_refs();
+        let ctx = make_ctx("2026-12-06", "09:00");
+
+        // Ordinary "Remind me to ..." task title does NOT fabricate reminder
+        let ordinary = parser::parse_with_references("Remind me to buy milk tomorrow", &ctx, &refs);
+        assert_eq!(ordinary.title, "buy milk");
+        assert_eq!(ordinary.due_date.as_deref(), Some("2026-12-07"));
+        assert!(ordinary.reminders.is_empty());
+
+        // Relative before due
+        let before = parser::parse_with_references(
+            "Meeting preparation tomorrow at 2 PM and remind me 10 minutes before",
+            &ctx,
+            &refs,
+        );
+        assert_eq!(before.due_date.as_deref(), Some("2026-12-07"));
+        assert_eq!(before.due_time.as_deref(), Some("14:00"));
+        assert_eq!(before.reminders.len(), 1);
+        assert_eq!(before.reminders[0].reminder_type, ReminderType::BeforeDue);
+        assert_eq!(before.reminders[0].relative_offset_minutes, Some(10));
+
+        // Absolute leading date + time reminder
+        let abs = parser::parse_with_references(
+            "Remind me at 9 AM tomorrow to submit the assignment",
+            &ctx,
+            &refs,
+        );
+        assert_eq!(abs.title, "submit the assignment");
+        assert_eq!(abs.due_date.as_deref(), Some("2026-12-07"));
+        assert_eq!(abs.reminders.len(), 1);
+        assert_eq!(abs.reminders[0].reminder_type, ReminderType::Absolute);
+        assert!(abs.reminders[0].trigger_at.is_some());
+
+        // At due time
+        let at_due = parser::parse_with_references(
+            "Pay utility bill tomorrow, remind me when this task is due",
+            &ctx,
+            &refs,
+        );
+        assert_eq!(at_due.reminders.len(), 1);
+        assert_eq!(at_due.reminders[0].reminder_type, ReminderType::AtDue);
+
+        // After deadline
+        let after_dl = parser::parse_with_references(
+            "Submit tax docs by Dec 20, remind me 15 minutes after the deadline",
+            &ctx,
+            &refs,
+        );
+        assert_eq!(after_dl.deadline.as_deref(), Some("2026-12-20"));
+        assert_eq!(after_dl.reminders.len(), 1);
+        assert_eq!(after_dl.reminders[0].reminder_type, ReminderType::AfterDue);
+        assert_eq!(after_dl.reminders[0].relative_offset_minutes, Some(15));
+
+        // Combined recurring + relative reminder
+        let rec_rem = parser::parse_with_references(
+            "Pay rent on the first of every month and remind me one day before",
+            &ctx,
+            &refs,
+        );
+        assert_eq!(rec_rem.title, "Pay rent");
+        assert!(rec_rem.recurrence.is_some());
+        assert_eq!(rec_rem.reminders.len(), 1);
+        assert_eq!(rec_rem.reminders[0].reminder_type, ReminderType::BeforeDue);
+        assert_eq!(rec_rem.reminders[0].relative_offset_minutes, Some(1440));
+
+        // Ambiguous reminder phrase warns and never invents a trigger
+        let ambig = parser::parse_with_references(
+            "Review proposal tomorrow, remind me earlier",
+            &ctx,
+            &refs,
+        );
+        assert!(ambig.reminders.is_empty());
+        assert!(!ambig.warnings.is_empty());
+        assert!(!ambig.unresolved_expressions.is_empty());
     }
 }

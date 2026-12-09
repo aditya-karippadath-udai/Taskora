@@ -8,10 +8,11 @@ use crate::models::{
 };
 use crate::services::natural_language::confidence::{build_confidence, is_word_boundary, ranges_overlap, SpanMatch};
 use crate::services::natural_language::{
-    date_parser, duration_parser, label_parser, priority_parser, project_parser, time_parser,
-    title_extractor,
+    date_parser, duration_parser, label_parser, priority_parser, project_parser, reminder_parser,
+    time_parser, title_extractor,
 };
 use crate::services::recurrence::rule_parser;
+use crate::services::reminders::reminder_calculator::{format_utc_iso, local_wall_to_utc};
 
 #[derive(Debug, Clone)]
 pub struct ReferenceSnapshot {
@@ -131,7 +132,7 @@ pub fn parse_with_references(
             estimated_duration: None,
             is_favorite: false,
             subtasks: Vec::new(),
-            confidence: build_confidence(0.0, None, None, None, None, None, None, None, None, None, None),
+            confidence: build_confidence(0.0, None, None, None, None, None, None, None, None, None, None, None),
             warnings: vec!["Enter a task sentence to parse.".to_string()],
             unresolved_expressions: Vec::new(),
             project_candidates: Vec::new(),
@@ -150,6 +151,7 @@ pub fn parse_with_references(
             }),
             resolved_labels: Vec::new(),
             recurrence: None,
+            reminders: Vec::new(),
         };
     }
 
@@ -205,7 +207,15 @@ pub fn parse_with_references(
         consumed_ranges.push(pm.range.clone());
     }
 
-    // 6. Duration ("for 2 hours" — checked BEFORE time/date so "for 2 hours" is never confused)
+    // 6. Explicit reminders ("remind me 10 minutes before", "remind me at 9 AM tomorrow", etc.)
+    // Run BEFORE duration/time/date parsers so reminder offsets & anchors aren't stolen as durations or due times.
+    let reminder_res =
+        reminder_parser::parse_reminders(input, ref_date, ref_time, &consumed_ranges);
+    warnings.extend(reminder_res.warnings);
+    unresolved_expressions.extend(reminder_res.unresolved_expressions);
+    consumed_ranges.extend(reminder_res.consumed_ranges);
+
+    // 6b. Duration ("for 2 hours" — checked AFTER reminders and BEFORE time/date)
     let duration_match = duration_parser::parse_duration(input, &consumed_ranges);
     if let Some(ref dm) = duration_match {
         consumed_ranges.push(dm.range.clone());
@@ -254,20 +264,46 @@ pub fn parse_with_references(
         .as_ref()
         .map(|m| m.value.clone())
         .or(time_res.inferred_date_from_offset)
+        .or(reminder_res.inferred_due_date.clone())
         .or_else(|| parsed_recurrence.as_ref().map(|r| r.start_date.clone()))
         .or_else(|| ctx.default_due_date.clone());
 
+    let anchor_date = resolved_due_date
+        .as_deref()
+        .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
+        .unwrap_or(ref_date);
+
+    let mut parsed_reminders = Vec::with_capacity(reminder_res.reminders.len());
+    for mut item in reminder_res.reminders {
+        if let Some(clock) = item.pending_clock_time {
+            let utc = local_wall_to_utc(anchor_date, clock);
+            item.reminder.trigger_at = Some(format_utc_iso(utc));
+            item.reminder.label = format!(
+                "{} at {}",
+                anchor_date.format("%Y-%m-%d"),
+                clock.format("%H:%M")
+            );
+        }
+        parsed_reminders.push(item.reminder);
+    }
+
     let due_date_conf = date_res.due_date.as_ref().map(|m| m.confidence).or_else(|| {
         if resolved_due_date.is_some()
-            && (ctx.default_due_date.is_some() || parsed_recurrence.is_some())
+            && (ctx.default_due_date.is_some()
+                || parsed_recurrence.is_some()
+                || reminder_res.inferred_due_date.is_some())
         {
-            Some(0.95)
+            Some(0.94)
         } else {
             None
         }
     });
 
     let recurrence_conf = parsed_recurrence.as_ref().map(|r| r.confidence);
+    let reminders_conf = parsed_reminders
+        .iter()
+        .map(|r| r.confidence)
+        .reduce(f32::min);
 
     let confidence = build_confidence(
         title_conf,
@@ -281,6 +317,7 @@ pub fn parse_with_references(
         duration_match.as_ref().map(|m| m.confidence),
         favorite_match.as_ref().map(|m| m.confidence),
         recurrence_conf,
+        reminders_conf,
     );
 
     ParsedTask {
@@ -306,6 +343,7 @@ pub fn parse_with_references(
         resolved_section_name: proj_res.resolved_section_name,
         resolved_labels: label_res.resolved_labels,
         recurrence: parsed_recurrence,
+        reminders: parsed_reminders,
     }
 }
 

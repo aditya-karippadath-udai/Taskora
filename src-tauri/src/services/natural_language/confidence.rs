@@ -21,6 +21,7 @@ pub fn build_confidence(
     duration: Option<f32>,
     favorite: Option<f32>,
     recurrence: Option<f32>,
+    reminders: Option<f32>,
 ) -> ParsedConfidence {
     ParsedConfidence {
         title: title.clamp(0.0, 1.0),
@@ -34,6 +35,7 @@ pub fn build_confidence(
         duration: duration.map(|v| v.clamp(0.0, 1.0)),
         favorite: favorite.map(|v| v.clamp(0.0, 1.0)),
         recurrence: recurrence.map(|v| v.clamp(0.0, 1.0)),
+        reminders: reminders.map(|v| v.clamp(0.0, 1.0)),
     }
 }
 

@@ -5,20 +5,62 @@ pub mod services;
 pub mod utils;
 
 use database::DatabaseState;
-use tauri::Manager;
+use models::NotificationCloseBehavior;
+use services::desktop::tray::{self, AppTrayState};
+use services::reminders::{reminder_manager, scheduler};
+use tauri::{Manager, WindowEvent};
+use tauri_plugin_autostart::MacosLauncher;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            let _ = tray::restore_main_window(app);
+        }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--minimized"]),
+        ))
+        .manage(AppTrayState::<tauri::Wry>::new())
         .setup(|app| {
             let db_path = utils::paths::resolve_database_path(app.handle())?;
             let db_state = DatabaseState::initialize(&db_path)?;
             let _ = services::recurrence::occurrence_generator::generate_due_occurrences(
                 &db_state, None, None,
             );
+            let initial_paused = reminder_manager::get_notification_settings(&db_state)
+                .map(|s| s.notifications_paused)
+                .unwrap_or(false);
             app.manage(db_state);
+
+            if let Err(err) = tray::setup_tray(app.handle(), initial_paused) {
+                eprintln!("Taskora tray setup warning: {err}");
+            }
+
+            let scheduler_handle = scheduler::start_centralized_scheduler(app.handle().clone());
+            app.manage(scheduler_handle);
+
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let app_handle = window.app_handle();
+                if let Some(tray_state) = app_handle.try_state::<AppTrayState<tauri::Wry>>() {
+                    if tray_state.is_exiting() {
+                        return;
+                    }
+                }
+                if let Some(db) = app_handle.try_state::<DatabaseState>() {
+                    if let Ok(settings) = reminder_manager::get_notification_settings(db.inner()) {
+                        if settings.close_behavior == NotificationCloseBehavior::MinimizeToTray {
+                            api.prevent_close();
+                            let _ = window.hide();
+                        }
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::health::health_check,
@@ -119,6 +161,27 @@ pub fn run() {
             commands::recurrence::stop_recurrence_series,
             commands::recurrence::skip_recurrence_occurrence,
             commands::recurrence::reschedule_recurrence_occurrence,
+            commands::reminders::create_reminder,
+            commands::reminders::update_reminder,
+            commands::reminders::delete_reminder,
+            commands::reminders::list_task_reminders,
+            commands::reminders::list_upcoming_reminders,
+            commands::reminders::snooze_reminder,
+            commands::reminders::dismiss_reminder,
+            commands::notifications::list_notification_history,
+            commands::notifications::dispatch_due_reminders,
+            commands::notifications::handle_notification_action,
+            commands::notifications::pause_all_notifications,
+            commands::notifications::resume_all_notifications,
+            commands::notifications::get_notification_settings,
+            commands::notifications::update_notification_settings,
+            commands::notifications::request_notification_permission,
+            commands::notifications::test_notification,
+            commands::tray::minimize_to_tray,
+            commands::tray::restore_main_window,
+            commands::tray::set_autostart,
+            commands::tray::get_autostart_status,
+            commands::tray::get_desktop_capabilities,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Taskora desktop application");

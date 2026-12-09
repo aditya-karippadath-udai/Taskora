@@ -1,5 +1,6 @@
 import type {Label} from '@/features/labels/types/label';
 import type {Project} from '@/features/projects/types/project';
+import type {ReminderTemplate} from '@/features/reminders/types/reminder';
 
 export type TaskPriority = 1 | 2 | 3 | 4;
 
@@ -58,6 +59,7 @@ export interface CreateTaskInput {
   sectionId?: string | null;
   subtasks?: string[];
   labelIds?: string[];
+  reminders?: ReminderTemplate[];
 }
 
 export interface UpdateTaskInput {

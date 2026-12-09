@@ -71,6 +71,23 @@ Taskora is a standalone, local-first desktop productivity and task management wo
   - Extended local NL parsing (`"Study Java every day"`, `"Exercise every Monday, Wednesday, and Friday"`, `"Pay rent on the 1st day of every month"`, `"Practice coding every weekday"`, `"Back up important files every 3 months"`, `"Renew a subscription every year on December 15"`, plus `until ...` / `for N times`).
   - Integrated `RecurrenceConfigPanel`, `RecurringActionScopeDialog` (`this_occurrence`, `this_and_future`, `entire_series`), `RescheduleOccurrenceDialog`, `StopSeriesDialog`, subtle repeat badges across List/Board/Table views, and the **Recurrence Series** panel in **Task Details** (completed/remaining stats, overdue indicators, Edit Series, Reschedule, Skip, Pause/Resume, and Stop).
 
+### Phase 7: Reminders & Desktop Integration
+- **SQLite Migration v6 (`src-tauri/src/database/migrations.rs`)**:
+  - Added `reminders`, `notification_history`, and singleton `notification_settings` tables (plus `default_reminders_json` on `recurrence_rules`) with indexed trigger lookups (`idx_reminders_due`, `idx_reminders_task`, `idx_notification_history_delivered`).
+- **Rust Reminder Engine (`src-tauri/src/services/reminders/`) & Web Parity (`src/features/reminders/`)**:
+  - **Core Modules**: `calculator`, `reminder_manager`, `dispatcher`, `actions`, and a centralized 30-second background `scheduler` running in Tokio (mirrored on web by `webReminderHelpers`, `webReminderStorage`, and `NotificationActionHost`).
+  - **Reminder Types & Lifecycle**: Supports `before_due`, `at_due`, `after_due`, `overdue`, and `absolute` custom timestamps; anchors date-only tasks to `defaultReminderTime` (`09:00`); recalculates relative reminders on task/occurrence rescheduling while preserving absolute reminders; cancels pending reminders on completion/skip/stop; soft-deletes and purges with tasks; and snoozes single-row in place (`5m`, `15m`, `1h`).
+  - **Quiet Hours, Missed Policies & Privacy**: Enforces overnight quiet-hour spans and active weekday filters with optional deferral to quiet-hours end, quick temporary pause/resume with automatic expiration, `deliver_immediately` / `skip_stale` / `digest` missed-reminder policies, configurable overdue repeat caps, and `showTaskDetailsInNotifications` privacy mode.
+- **Tauri v2 Desktop Integration (`src-tauri/src/desktop/`)**:
+  - **System Tray & Close-to-Tray**: Tray menu (`Show Taskora`, `Quick Add Task`, `Today's Tasks`, `Settings`, `Quit`) with configurable `minimize_to_tray` or `exit` close behavior.
+  - **Single-Instance & Autostart**: Prevents duplicate running instances (`tauri-plugin-single-instance`), focuses the existing window on relaunch, and provides opt-in OS startup integration (`tauri-plugin-autostart` via XDG/systemd on Linux and Windows Registry on Windows).
+  - **Platform Notes**: Native OS notifications use `libnotify`/XDG notification portals on Ubuntu Linux 24.04 (GNOME/Wayland/AppIndicator) and WinRT Toast notifications on Windows 10/11, backed consistently by Taskora's interactive in-app `NotificationActionHost` (`Open`, `Complete`, `Snooze 5m/15m/1h`, `Dismiss`).
+- **Tauri Backend Commands (`src-tauri/src/commands/reminders.rs`)**:
+  - `create_reminder`, `update_reminder`, `delete_reminder`, `list_task_reminders`, `list_upcoming_reminders`, `snooze_reminder`, `dismiss_reminder`, `list_notification_history`, `dispatch_due_reminders`, `handle_notification_action`, `pause_all_notifications`, `resume_all_notifications`, `get_notification_settings`, `update_notification_settings`, `request_notification_permission`, `test_notification`, `minimize_to_tray`, `restore_main_window`, `set_autostart`, `get_autostart_status`, and `get_desktop_capabilities`.
+- **Natural-Language Reminders & Settings UI**:
+  - Parses explicit reminders (`"Remind me at 9 AM tomorrow..."`, `"remind me 10 minutes before"`, `"remind me one day before"`, `"remind me again in 15 minutes"`) while warning on vague phrases (`"remind me earlier"`) and preserving plain titles (`"Remind me to buy groceries"`).
+  - Full `ReminderConfigSection` inside Quick Add, Task Form, Task Details, and Recurrence Series Editor, plus live **General (Tray/Autostart/Capabilities)** and **Notifications (Controls/Quiet Hours/Upcoming/History)** tabs in Settings.
+
 ---
 
 ## Development & Test Commands

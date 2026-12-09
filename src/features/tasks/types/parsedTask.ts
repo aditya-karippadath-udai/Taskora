@@ -1,4 +1,5 @@
 import type {ParsedRecurrence} from '@/features/recurrence/types/recurrence';
+import type {ReminderType} from '@/features/reminders/types/reminder';
 import type {TaskPriority} from '@/features/tasks/types/task';
 
 export type DateOrder = 'auto' | 'month_first' | 'day_first';
@@ -24,6 +25,15 @@ export interface ParsedConfidence {
   duration: number | null;
   favorite: number | null;
   recurrence?: number | null;
+  reminders?: number | null;
+}
+
+export interface ParsedReminder {
+  reminderType: ReminderType;
+  relativeOffsetMinutes: number | null;
+  triggerAt: string | null;
+  label: string;
+  confidence: number;
 }
 
 export interface ProjectCandidate {
@@ -68,6 +78,7 @@ export interface ParsedTask {
   resolvedSectionName: string | null;
   resolvedLabels: LabelCandidate[];
   recurrence?: ParsedRecurrence | null;
+  reminders?: ParsedReminder[];
 }
 
 export interface NaturalLanguageUpdateChange {

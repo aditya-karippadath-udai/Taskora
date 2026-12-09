@@ -53,6 +53,7 @@ mod tests {
             monthly_policy: Some(MonthlyPolicy::Clamp),
             end_condition: Some(EndCondition::Never),
             timezone: None,
+            default_reminders: None,
             window_days: Some(30),
             today_date: Some("2026-12-06".to_string()),
         }
@@ -298,6 +299,7 @@ mod tests {
                 weekday_of_month: None,
                 monthly_policy: None,
                 end_condition: None,
+                default_reminders: None,
                 overwrite_modified: Some(false),
                 today_date: Some("2026-12-07".to_string()),
                 window_days: Some(30),

@@ -11,6 +11,7 @@ import {TaskForm} from '@/features/tasks/components/TaskForm';
 import {RecurringActionScopeDialog} from '@/features/recurrence/components/RecurringActionScopeDialog';
 import type {UpdateTaskInput} from '@/features/tasks/types/task';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
+import {useReminderStore} from '@/features/reminders/stores/reminderStore';
 import {useUIStore} from '@/stores/uiStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
 
@@ -81,6 +82,8 @@ export function TaskEditor() {
                   return;
                 }
                 const updated = await updateTask(input);
+                void useReminderStore.getState().loadTaskReminders(updated.id);
+                void useReminderStore.getState().loadUpcoming();
                 toast.success(`Updated "${updated.title}"`);
                 closeTaskEditor();
               }}
@@ -118,6 +121,8 @@ export function TaskEditor() {
               labelIds: pending.labelIds,
             });
             setPendingRecurringEdit(null);
+            void useReminderStore.getState().loadTaskReminders(updated.id);
+            void useReminderStore.getState().loadUpcoming();
             toast.success(`Updated "${updated.title}"`);
             closeTaskEditor();
           } catch (error) {

@@ -2,7 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{
     EndCondition, MonthlyPolicy, RecurrenceFrequency, RecurrenceRule, RecurrenceStatus,
-    TaskRecurrenceLink,
+    ReminderTemplate, TaskRecurrenceLink,
 };
 
 const RECURRENCE_RULE_COLUMNS: &str = "
@@ -36,6 +36,7 @@ const RECURRENCE_RULE_COLUMNS: &str = "
     last_generated_date,
     generated_count,
     is_active,
+    default_reminders_json,
     created_at,
     updated_at,
     deleted_at
@@ -51,10 +52,13 @@ fn map_recurrence_rule_row(row: &Row<'_>) -> rusqlite::Result<RecurrenceRule> {
     let end_condition_str: String = row.get(22)?;
     let status_str: String = row.get(24)?;
     let is_active_int: i64 = row.get(29)?;
+    let default_reminders_json: String = row.get(30)?;
 
     let label_ids: Vec<String> = serde_json::from_str(&label_ids_json).unwrap_or_default();
     let subtasks: Vec<String> = serde_json::from_str(&subtasks_json).unwrap_or_default();
     let days_of_week: Vec<i32> = serde_json::from_str(&days_json).unwrap_or_default();
+    let default_reminders: Vec<ReminderTemplate> =
+        serde_json::from_str(&default_reminders_json).unwrap_or_default();
 
     Ok(RecurrenceRule {
         id: row.get(0)?,
@@ -87,9 +91,10 @@ fn map_recurrence_rule_row(row: &Row<'_>) -> rusqlite::Result<RecurrenceRule> {
         last_generated_date: row.get(27)?,
         generated_count: row.get(28)?,
         is_active: is_active_int != 0,
-        created_at: row.get(30)?,
-        updated_at: row.get(31)?,
-        deleted_at: row.get(32)?,
+        default_reminders,
+        created_at: row.get(31)?,
+        updated_at: row.get(32)?,
+        deleted_at: row.get(33)?,
     })
 }
 
@@ -114,6 +119,8 @@ pub fn insert_recurrence_rule(conn: &Connection, rule: &RecurrenceRule) -> rusql
     let label_ids_json = serde_json::to_string(&rule.label_ids).unwrap_or_else(|_| "[]".into());
     let subtasks_json = serde_json::to_string(&rule.subtasks).unwrap_or_else(|_| "[]".into());
     let days_json = serde_json::to_string(&rule.days_of_week).unwrap_or_else(|_| "[]".into());
+    let default_reminders_json =
+        serde_json::to_string(&rule.default_reminders).unwrap_or_else(|_| "[]".into());
 
     conn.execute(
         "
@@ -124,7 +131,7 @@ pub fn insert_recurrence_rule(conn: &Connection, rule: &RecurrenceRule) -> rusql
             days_of_week_json, day_of_month, month_of_year, week_of_month, weekday_of_month,
             monthly_policy, end_condition, timezone, status, rule_summary,
             next_occurrence_date, last_generated_date, generated_count, is_active,
-            created_at, updated_at, deleted_at
+            default_reminders_json, created_at, updated_at, deleted_at
         ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6,
             ?7, ?8, ?9, ?10, ?11,
@@ -132,7 +139,7 @@ pub fn insert_recurrence_rule(conn: &Connection, rule: &RecurrenceRule) -> rusql
             ?17, ?18, ?19, ?20, ?21,
             ?22, ?23, ?24, ?25, ?26,
             ?27, ?28, ?29, ?30,
-            ?31, ?32, ?33
+            ?31, ?32, ?33, ?34
         )
         ",
         params![
@@ -166,6 +173,7 @@ pub fn insert_recurrence_rule(conn: &Connection, rule: &RecurrenceRule) -> rusql
             rule.last_generated_date,
             rule.generated_count,
             i32::from(rule.is_active),
+            default_reminders_json,
             rule.created_at,
             rule.updated_at,
             rule.deleted_at,
@@ -179,6 +187,8 @@ pub fn update_recurrence_rule(conn: &Connection, rule: &RecurrenceRule) -> rusql
     let label_ids_json = serde_json::to_string(&rule.label_ids).unwrap_or_else(|_| "[]".into());
     let subtasks_json = serde_json::to_string(&rule.subtasks).unwrap_or_else(|_| "[]".into());
     let days_json = serde_json::to_string(&rule.days_of_week).unwrap_or_else(|_| "[]".into());
+    let default_reminders_json =
+        serde_json::to_string(&rule.default_reminders).unwrap_or_else(|_| "[]".into());
 
     conn.execute(
         "
@@ -212,8 +222,9 @@ pub fn update_recurrence_rule(conn: &Connection, rule: &RecurrenceRule) -> rusql
             last_generated_date = ?28,
             generated_count = ?29,
             is_active = ?30,
-            updated_at = ?31,
-            deleted_at = ?32
+            default_reminders_json = ?31,
+            updated_at = ?32,
+            deleted_at = ?33
         WHERE id = ?1
         ",
         params![
@@ -247,6 +258,7 @@ pub fn update_recurrence_rule(conn: &Connection, rule: &RecurrenceRule) -> rusql
             rule.last_generated_date,
             rule.generated_count,
             i32::from(rule.is_active),
+            default_reminders_json,
             rule.updated_at,
             rule.deleted_at,
         ],
