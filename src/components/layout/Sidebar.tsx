@@ -68,6 +68,8 @@ import {
 import {ProjectIcon} from '@/features/projects/components/ProjectIcon';
 import {DeleteProjectDialog} from '@/features/projects/components/DeleteProjectDialog';
 import type {DeleteProjectMode, Project} from '@/features/projects/types/project';
+import {FilterIcon} from '@/features/filters/components/FilterIcon';
+import {useFilterStore} from '@/features/filters/stores/filterStore';
 import {useSidebarStore, type SidebarCustomSection} from '@/stores/sidebarStore';
 import {useUIStore} from '@/stores/uiStore';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
@@ -267,7 +269,8 @@ export function Sidebar() {
   const upcomingCount = useTaskStore((state) => state.upcomingTasks.length);
   const anytimeCount = useTaskStore((state) => state.anytimeTasks.length);
   const completedCount = useTaskStore((state) => state.completedTasks.length);
-  const savedFilters = useTaskStore((state) => state.savedFilters);
+  const customFilters = useFilterStore((state) => state.filters);
+  const openBuilder = useFilterStore((state) => state.openBuilder);
 
   const projects = useProjectStore((state) => state.projects);
   const favoriteProjects = useProjectStore((state) => state.favoriteProjects);
@@ -286,7 +289,7 @@ export function Sidebar() {
     useSensor(KeyboardSensor, {coordinateGetter: sortableKeyboardCoordinates}),
   );
 
-  const favoriteFilters = savedFilters.filter((f) => f.isFavorite);
+  const favoriteFilters = customFilters.filter((f) => f.isFavorite);
 
   const navCounts: Record<string, number | undefined> = {
     '/inbox': inboxCount,
@@ -571,13 +574,13 @@ export function Sidebar() {
                               )}
                             >
                               <span className="flex items-center gap-2 min-w-0">
-                                <span
-                                  className="h-2 w-2 rounded-full shrink-0"
-                                  style={{backgroundColor: filter.color}}
+                                <FilterIcon
+                                  icon={filter.icon}
+                                  color={filter.color}
+                                  className="h-3.5 w-3.5"
                                 />
                                 <span className="truncate">{filter.name}</span>
                               </span>
-                              <SlidersHorizontal className="h-3 w-3 text-content-muted shrink-0" />
                             </button>
                           );
                         })}
@@ -807,13 +810,18 @@ export function Sidebar() {
                     )}
                     <span>Filters</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/filters')}
-                    className="text-xs text-content-muted hover:text-content-main transition-colors cursor-pointer px-1"
-                  >
-                    All
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => navigate('/filters')}
+                      className="text-xs text-content-muted hover:text-content-main transition-colors cursor-pointer px-1"
+                    >
+                      All
+                    </button>
+                    <IconButton label="New Custom Filter" size="sm" onClick={() => openBuilder()}>
+                      <Plus className="h-3.5 w-3.5" />
+                    </IconButton>
+                  </div>
                 </div>
 
                 {isFiltersExpanded && (
@@ -832,7 +840,7 @@ export function Sidebar() {
                       <span className="truncate">Smart &amp; Custom Views</span>
                     </NavLink>
 
-                    {savedFilters.map((filter) => {
+                    {customFilters.map((filter) => {
                       const isActive = location.pathname === `/filters/${filter.id}`;
                       return (
                         <button
@@ -847,10 +855,10 @@ export function Sidebar() {
                           )}
                         >
                           <span className="flex items-center gap-2 min-w-0">
-                            <span
-                              className="h-2 w-2 rounded-full shrink-0"
-                              style={{backgroundColor: filter.color}}
-                              aria-hidden="true"
+                            <FilterIcon
+                              icon={filter.icon}
+                              color={filter.color}
+                              className="h-3.5 w-3.5"
                             />
                             <span className="truncate">{filter.name}</span>
                           </span>

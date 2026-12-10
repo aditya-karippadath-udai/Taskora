@@ -484,5 +484,227 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
         tx.commit()?;
     }
 
+    if current_version < 7 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "
+            ALTER TABLE recent_searches ADD COLUMN result_count INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE recent_searches ADD COLUMN is_saved_as_filter INTEGER NOT NULL DEFAULT 0 CHECK (is_saved_as_filter IN (0, 1));
+
+            CREATE TABLE IF NOT EXISTS custom_filters (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                description TEXT,
+                icon TEXT DEFAULT 'filter',
+                color TEXT DEFAULT '#3B82F6',
+                query_definition TEXT NOT NULL,
+                query_version INTEGER NOT NULL DEFAULT 1,
+                position INTEGER NOT NULL DEFAULT 0,
+                is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1)),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                deleted_at TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_custom_filters_active_pos
+                ON custom_filters(deleted_at, is_favorite, position);
+            CREATE INDEX IF NOT EXISTS idx_custom_filters_deleted
+                ON custom_filters(deleted_at);
+
+            CREATE TABLE IF NOT EXISTS search_settings (
+                id TEXT PRIMARY KEY NOT NULL,
+                enable_search_history INTEGER NOT NULL DEFAULT 1 CHECK (enable_search_history IN (0, 1)),
+                default_search_scope TEXT NOT NULL DEFAULT 'all' CHECK (default_search_scope IN ('all', 'tasks', 'projects', 'sections', 'labels')),
+                default_result_limit INTEGER NOT NULL DEFAULT 50 CHECK (default_result_limit BETWEEN 5 AND 500),
+                search_in_descriptions INTEGER NOT NULL DEFAULT 1 CHECK (search_in_descriptions IN (0, 1)),
+                include_completed_in_search INTEGER NOT NULL DEFAULT 1 CHECK (include_completed_in_search IN (0, 1)),
+                show_search_suggestions INTEGER NOT NULL DEFAULT 1 CHECK (show_search_suggestions IN (0, 1)),
+                enable_advanced_query_syntax INTEGER NOT NULL DEFAULT 1 CHECK (enable_advanced_query_syntax IN (0, 1)),
+                updated_at TEXT NOT NULL
+            );
+
+            INSERT OR IGNORE INTO search_settings (id, updated_at)
+            VALUES ('default', datetime('now'));
+
+            CREATE INDEX IF NOT EXISTS idx_tasks_priority_status_deleted
+                ON tasks(priority, status, deleted_at);
+            CREATE INDEX IF NOT EXISTS idx_tasks_created_at_deleted
+                ON tasks(created_at, deleted_at);
+            CREATE INDEX IF NOT EXISTS idx_tasks_is_favorite_deleted
+                ON tasks(is_favorite, deleted_at);
+            CREATE INDEX IF NOT EXISTS idx_tasks_is_recurring_deleted
+                ON tasks(is_recurring, deleted_at);
+            CREATE INDEX IF NOT EXISTS idx_tasks_estimated_duration
+                ON tasks(estimated_duration, deleted_at);
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS tasks_fts USING fts5(
+                task_id UNINDEXED,
+                title,
+                description
+            );
+
+            INSERT INTO tasks_fts (task_id, title, description)
+            SELECT id, title, COALESCE(description, '')
+            FROM tasks
+            WHERE deleted_at IS NULL;
+
+            CREATE TRIGGER IF NOT EXISTS tasks_fts_ai AFTER INSERT ON tasks
+            WHEN NEW.deleted_at IS NULL
+            BEGIN
+                INSERT INTO tasks_fts (task_id, title, description)
+                VALUES (NEW.id, NEW.title, COALESCE(NEW.description, ''));
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS tasks_fts_ad AFTER DELETE ON tasks
+            BEGIN
+                DELETE FROM tasks_fts WHERE task_id = OLD.id;
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS tasks_fts_au AFTER UPDATE ON tasks
+            BEGIN
+                DELETE FROM tasks_fts WHERE task_id = OLD.id;
+                INSERT INTO tasks_fts (task_id, title, description)
+                SELECT NEW.id, NEW.title, COALESCE(NEW.description, '')
+                WHERE NEW.deleted_at IS NULL;
+            END;
+
+            INSERT OR REPLACE INTO _foundation_meta (key, value)
+            VALUES ('schema_version', '7');
+
+            INSERT OR IGNORE INTO _schema_migrations (version, name, applied_at)
+            VALUES (7, 'phase_8_search_and_custom_filters', datetime('now'));
+            ",
+        )?;
+
+        // Migrate any existing v4 saved_filters rows into custom_filters with v1 FilterDefinition JSON
+        let legacy_rows: Vec<(String, String, Option<String>, String, String, i64, i32, String, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, name, description, filter_json, color, is_favorite, position, created_at, updated_at FROM saved_filters",
+            )?;
+            let mapped = stmt.query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                ))
+            })?;
+            mapped.collect::<Result<Vec<_>, _>>()?
+        };
+
+        for (id, name, description, filter_json, color, is_favorite, position, created_at, updated_at) in legacy_rows {
+            let migrated_def = convert_legacy_filter_json(&filter_json);
+            tx.execute(
+                "INSERT OR IGNORE INTO custom_filters (
+                    id, name, description, icon, color, query_definition, query_version,
+                    position, is_favorite, created_at, updated_at, deleted_at
+                ) VALUES (?1, ?2, ?3, 'filter', ?4, ?5, 1, ?6, ?7, ?8, ?9, NULL)",
+                rusqlite::params![
+                    id,
+                    name,
+                    description,
+                    color,
+                    migrated_def,
+                    position,
+                    is_favorite,
+                    created_at,
+                    updated_at
+                ],
+            )?;
+        }
+
+        tx.commit()?;
+    }
+
     Ok(())
+}
+
+fn convert_legacy_filter_json(raw: &str) -> String {
+    let val: serde_json::Value = serde_json::from_str(raw).unwrap_or_else(|_| serde_json::json!({}));
+    let mut conditions: Vec<serde_json::Value> = Vec::new();
+    let mut idx = 0usize;
+
+    if let Some(p) = val.get("priority").and_then(|v| v.as_i64()) {
+        idx += 1;
+        conditions.push(serde_json::json!({
+            "kind": "condition",
+            "id": format!("migrated-{idx}"),
+            "field": "priority",
+            "operator": "is",
+            "value": p,
+        }));
+    }
+    if let Some(proj) = val.get("projectId").and_then(|v| v.as_str()) {
+        idx += 1;
+        conditions.push(serde_json::json!({
+            "kind": "condition",
+            "id": format!("migrated-{idx}"),
+            "field": "project",
+            "operator": "is",
+            "value": proj,
+        }));
+    }
+    if let Some(lbl) = val.get("labelId").and_then(|v| v.as_str()) {
+        idx += 1;
+        conditions.push(serde_json::json!({
+            "kind": "condition",
+            "id": format!("migrated-{idx}"),
+            "field": "label",
+            "operator": "contains",
+            "value": lbl,
+        }));
+    }
+    if let Some(status) = val.get("status").and_then(|v| v.as_str()) {
+        if status == "todo" || status == "completed" {
+            idx += 1;
+            conditions.push(serde_json::json!({
+                "kind": "condition",
+                "id": format!("migrated-{idx}"),
+                "field": "status",
+                "operator": "is",
+                "value": if status == "todo" { "active" } else { "completed" },
+            }));
+        }
+    }
+    if let Some(due_range) = val.get("dueRange").and_then(|v| v.as_str()) {
+        let mapped_due = match due_range {
+            "overdue" => Some(("is", serde_json::json!("overdue"))),
+            "today" => Some(("is", serde_json::json!("today"))),
+            "upcoming" => Some(("within_next_days", serde_json::json!(3650))),
+            "no_date" => Some(("is_empty", serde_json::Value::Null)),
+            _ => None,
+        };
+        if let Some((op, v)) = mapped_due {
+            idx += 1;
+            conditions.push(serde_json::json!({
+                "kind": "condition",
+                "id": format!("migrated-{idx}"),
+                "field": "due_date",
+                "operator": op,
+                "value": v,
+            }));
+        }
+    }
+    if let Some(kw) = val.get("search").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+        idx += 1;
+        conditions.push(serde_json::json!({
+            "kind": "condition",
+            "id": format!("migrated-{idx}"),
+            "field": "keyword",
+            "operator": "contains",
+            "value": kw,
+        }));
+    }
+
+    serde_json::json!({
+        "version": 1,
+        "logic": "all",
+        "conditions": conditions,
+    })
+    .to_string()
 }

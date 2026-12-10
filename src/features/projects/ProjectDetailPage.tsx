@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useNavigate, useParams} from 'react-router-dom';
 import {
   Archive,
@@ -30,6 +30,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {InlineViewFilterBar} from '@/features/filters/components/InlineViewFilterBar';
+import type {FilterScopeOverride} from '@/features/filters/types/filter';
 import {ProjectIcon} from '@/features/projects/components/ProjectIcon';
 import {ProjectListView} from '@/features/projects/components/ProjectListView';
 import {ProjectBoardView} from '@/features/projects/components/ProjectBoardView';
@@ -95,6 +97,7 @@ export function ProjectDetailPage() {
   const [showCompleted, setShowCompleted] = useState(true);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
+  const [viewFilterIds, setViewFilterIds] = useState<Set<string> | null>(null);
 
   useEffect(() => {
     if (!projectId) {
@@ -144,18 +147,29 @@ export function ProjectDetailPage() {
   const rawTasks = projectId ? (projectTasksByProject[projectId] ?? []) : [];
   const stats = projectId ? (statisticsByProject[projectId] ?? EMPTY_STATS) : EMPTY_STATS;
 
+  const scopeOverride = useMemo<FilterScopeOverride>(
+    () => ({projectId: project?.id, includeCompleted: showCompleted}),
+    [project?.id, showCompleted],
+  );
+
+  const handleViewFilterChange = useCallback((ids: Set<string> | null) => {
+    setViewFilterIds(ids);
+  }, []);
+
   const filteredTasks = useMemo(() => {
+    const base =
+      viewFilterIds === null ? rawTasks : rawTasks.filter((t) => viewFilterIds.has(t.id));
     const trimmed = searchQuery.trim().toLowerCase();
     if (!trimmed) {
-      return rawTasks;
+      return base;
     }
-    return rawTasks.filter(
+    return base.filter(
       (task) =>
         task.title.toLowerCase().includes(trimmed) ||
         (task.description?.toLowerCase().includes(trimmed) ?? false) ||
         task.labels.some((label) => label.name.toLowerCase().includes(trimmed)),
     );
-  }, [rawTasks, searchQuery]);
+  }, [rawTasks, viewFilterIds, searchQuery]);
 
   const handleViewChange = async (viewType: ProjectViewType) => {
     if (!project || project.viewType === viewType) {
@@ -489,6 +503,12 @@ export function ProjectDetailPage() {
           />
         </div>
       </div>
+
+      <InlineViewFilterBar
+        scopeOverride={scopeOverride}
+        placeholder="Filter this project (e.g. priority:p1, due:thisweek, label:urgent)..."
+        onMatchedIdsChange={handleViewFilterChange}
+      />
 
       <BulkActionToolbar
         scopeKey={`project:${project.id}`}

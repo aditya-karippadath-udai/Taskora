@@ -1,13 +1,17 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useNavigate, useParams} from 'react-router-dom';
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   CalendarClock,
   CalendarOff,
+  Copy,
   Flame,
   Layers,
   Pencil,
   Plus,
+  RotateCcw,
   SlidersHorizontal,
   Star,
   Tag,
@@ -16,47 +20,24 @@ import {
 import {toast} from 'sonner';
 import {Button} from '@/components/ui/button';
 import {Card, CardContent} from '@/components/ui/card';
-import {Input} from '@/components/ui/input';
-import {IconButton} from '@/components/ui/icon-button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {Switch} from '@/components/ui/switch';
-import {TaskList} from '@/features/tasks/components/TaskList';
+import {IconButton} from '@/components/ui/icon-button';
+import {SearchInput} from '@/components/ui/search-input';
+import {FilterIcon} from '@/features/filters/components/FilterIcon';
+import {filterService} from '@/features/filters/services/filterService';
+import {useFilterStore} from '@/features/filters/stores/filterStore';
+import type {CustomFilter} from '@/features/filters/types/filter';
+import {useLabelStore} from '@/features/labels/stores/labelStore';
+import {BulkActionToolbar} from '@/features/tasks/components/BulkActionToolbar';
 import {TaskBoardView} from '@/features/tasks/components/TaskBoardView';
+import {TaskList} from '@/features/tasks/components/TaskList';
 import {TaskTableView} from '@/features/tasks/components/TaskTableView';
 import {TaskViewToolbar} from '@/features/tasks/components/TaskViewToolbar';
-import {BulkActionToolbar} from '@/features/tasks/components/BulkActionToolbar';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
-import {useProjectStore} from '@/features/projects/stores/projectStore';
-import {useLabelStore} from '@/features/labels/stores/labelStore';
-import {useViewPreferencesStore} from '@/stores/viewPreferencesStore';
+import type {BoardGroupMode, Task} from '@/features/tasks/types/task';
+import {getLocalTodayYmd, isTaskOverdue} from '@/features/tasks/utils/taskValidation';
 import {createDefaultViewPreferences} from '@/features/workspace/services/webWorkspaceStorage';
-import {
-  applySavedFilterCriteria,
-  getLocalTodayYmd,
-  isTaskOverdue,
-} from '@/features/tasks/utils/taskValidation';
-import type {
-  BoardGroupMode,
-  SavedFilter,
-  SavedFilterCriteria,
-  TaskPriority,
-  TaskStatus,
-} from '@/features/tasks/types/task';
+import {useViewPreferencesStore} from '@/stores/viewPreferencesStore';
 import {cn} from '@/utils/cn';
 
 type PresetFilterId =
@@ -108,73 +89,106 @@ const PRESET_FILTERS: PresetFilterOption[] = [
   },
 ];
 
-const FILTER_COLORS = ['#3B82F6', '#16A34A', '#EF4444', '#F59E0B', '#8B5CF6', '#EC4899'];
-
 const SCOPE_KEY = 'filters';
-
-function parseFilterJson(json: string): SavedFilterCriteria {
-  try {
-    return JSON.parse(json) as SavedFilterCriteria;
-  } catch {
-    return {};
-  }
-}
+const FILTER_PAGE_SIZE = 100;
 
 export function FiltersPage() {
   const {filterId} = useParams<{filterId?: string}>();
   const navigate = useNavigate();
 
-  const allTasks = useTaskStore((state) => state.allTasks);
-  const savedFilters = useTaskStore((state) => state.savedFilters);
-  const createSavedFilter = useTaskStore((state) => state.createSavedFilter);
-  const updateSavedFilter = useTaskStore((state) => state.updateSavedFilter);
-  const deleteSavedFilter = useTaskStore((state) => state.deleteSavedFilter);
+  const allTasks = useTaskStore((s) => s.allTasks);
+  const labels = useLabelStore((s) => s.labels);
 
-  const projects = useProjectStore((state) => state.projects);
-  const labels = useLabelStore((state) => state.labels);
+  const customFilters = useFilterStore((s) => s.filters);
+  const deletedFilters = useFilterStore((s) => s.deletedFilters);
+  const lastSavedFilterId = useFilterStore((s) => s.lastSavedFilterId);
+  const clearLastSavedFilterId = useFilterStore((s) => s.clearLastSavedFilterId);
+  const fetchFilters = useFilterStore((s) => s.fetchFilters);
+  const deleteFilter = useFilterStore((s) => s.deleteFilter);
+  const restoreFilter = useFilterStore((s) => s.restoreFilter);
+  const duplicateFilter = useFilterStore((s) => s.duplicateFilter);
+  const reorderFilters = useFilterStore((s) => s.reorderFilters);
+  const toggleFavorite = useFilterStore((s) => s.toggleFavorite);
+  const openBuilder = useFilterStore((s) => s.openBuilder);
 
   const prefs = useViewPreferencesStore(
-    (state) => state.prefsByScope[SCOPE_KEY] ?? createDefaultViewPreferences(SCOPE_KEY),
+    (s) => s.prefsByScope[SCOPE_KEY] ?? createDefaultViewPreferences(SCOPE_KEY),
   );
-  const loadPreferences = useViewPreferencesStore((state) => state.loadPreferences);
+  const loadPreferences = useViewPreferencesStore((s) => s.loadPreferences);
 
+  const [filterSearch, setFilterSearch] = useState('');
   const [activePreset, setActivePreset] = useState<PresetFilterId>('high_priority');
   const [selectedLabelId, setSelectedLabelId] = useState<string | null>(null);
-  const [selectedSavedFilterId, setSelectedSavedFilterId] = useState<string | null>(
-    filterId ?? null,
-  );
+  const [selectedFilterId, setSelectedFilterId] = useState<string | null>(filterId ?? null);
   const [boardGroupMode, setBoardGroupMode] = useState<BoardGroupMode>('priority');
+  const [deleteTarget, setDeleteTarget] = useState<CustomFilter | null>(null);
 
-  // Saved Filter Editor Dialog state
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editingFilter, setEditingFilter] = useState<SavedFilter | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<SavedFilter | null>(null);
-
-  const [formName, setFormName] = useState('');
-  const [formDescription, setFormDescription] = useState('');
-  const [formColor, setFormColor] = useState(FILTER_COLORS[0]);
-  const [formFavorite, setFormFavorite] = useState(false);
-  const [formPriority, setFormPriority] = useState<'all' | '1' | '2' | '3' | '4'>('all');
-  const [formProjectId, setFormProjectId] = useState<string>('all');
-  const [formLabelId, setFormLabelId] = useState<string>('all');
-  const [formStatus, setFormStatus] = useState<'todo' | 'completed' | 'all'>('todo');
-  const [formDueRange, setFormDueRange] = useState<
-    'all' | 'overdue' | 'today' | 'upcoming' | 'no_date'
-  >('all');
-  const [formSearch, setFormSearch] = useState('');
+  const [executedTasks, setExecutedTasks] = useState<Task[]>([]);
+  const [executedTotal, setExecutedTotal] = useState(0);
+  const [executedHasMore, setExecutedHasMore] = useState(false);
+  const [isExecuting, setIsExecuting] = useState(false);
 
   useEffect(() => {
     void loadPreferences(SCOPE_KEY);
-  }, [loadPreferences]);
+    void fetchFilters();
+  }, [loadPreferences, fetchFilters]);
 
   useEffect(() => {
     if (filterId) {
-      setSelectedSavedFilterId(filterId);
+      setSelectedFilterId(filterId);
       setSelectedLabelId(null);
     }
   }, [filterId]);
 
-  const activeTasks = useMemo(() => allTasks.filter((task) => task.status === 'todo'), [allTasks]);
+  useEffect(() => {
+    if (lastSavedFilterId) {
+      setSelectedFilterId(lastSavedFilterId);
+      setSelectedLabelId(null);
+      navigate(`/filters/${lastSavedFilterId}`);
+      clearLastSavedFilterId();
+    }
+  }, [lastSavedFilterId, navigate, clearLastSavedFilterId]);
+
+  const selectedCustomFilter = useMemo(
+    () => customFilters.find((f) => f.id === selectedFilterId) ?? null,
+    [customFilters, selectedFilterId],
+  );
+
+  const runSelectedCustomFilter = useCallback(
+    async (offset = 0, append = false) => {
+      if (!selectedCustomFilter) return;
+      setIsExecuting(true);
+      try {
+        const page = await filterService.executeCustomFilter({
+          filterId: selectedCustomFilter.id,
+          sortBy: prefs.sortBy,
+          sortDirection: prefs.sortDirection,
+          limit: FILTER_PAGE_SIZE,
+          offset,
+        });
+        setExecutedTasks((prev) => (append ? [...prev, ...page.items] : page.items));
+        setExecutedTotal(page.totalCount);
+        setExecutedHasMore(page.hasMore);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Unable to execute custom filter.');
+      } finally {
+        setIsExecuting(false);
+      }
+    },
+    [selectedCustomFilter, prefs.sortBy, prefs.sortDirection],
+  );
+
+  useEffect(() => {
+    if (selectedCustomFilter) {
+      void runSelectedCustomFilter(0, false);
+    } else {
+      setExecutedTasks([]);
+      setExecutedTotal(0);
+      setExecutedHasMore(false);
+    }
+  }, [selectedCustomFilter, runSelectedCustomFilter, allTasks]);
+
+  const activeTasks = useMemo(() => allTasks.filter((t) => t.status === 'todo'), [allTasks]);
   const todayYmd = getLocalTodayYmd();
 
   const presetCounts = useMemo(
@@ -189,23 +203,23 @@ export function FiltersPage() {
     [activeTasks, todayYmd],
   );
 
-  const selectedSavedFilter = useMemo(
-    () => savedFilters.find((f) => f.id === selectedSavedFilterId) ?? null,
-    [savedFilters, selectedSavedFilterId],
-  );
+  const visibleCustomFilters = useMemo(() => {
+    const q = filterSearch.trim().toLowerCase();
+    if (!q) return customFilters;
+    return customFilters.filter(
+      (f) => f.name.toLowerCase().includes(q) || (f.description ?? '').toLowerCase().includes(q),
+    );
+  }, [customFilters, filterSearch]);
 
   const matchingTasks = useMemo(() => {
-    if (selectedSavedFilter) {
-      const criteria = parseFilterJson(selectedSavedFilter.filterJson);
-      return applySavedFilterCriteria(allTasks, criteria, todayYmd);
+    if (selectedCustomFilter) {
+      return executedTasks;
     }
-
     if (selectedLabelId) {
       return activeTasks.filter((task) =>
         task.labels.some((label) => label.id === selectedLabelId),
       );
     }
-
     switch (activePreset) {
       case 'high_priority':
         return activeTasks.filter((t) => t.priority === 1 || t.priority === 2);
@@ -221,113 +235,59 @@ export function FiltersPage() {
       default:
         return activeTasks;
     }
-  }, [allTasks, activeTasks, selectedSavedFilter, selectedLabelId, activePreset, todayYmd]);
+  }, [selectedCustomFilter, executedTasks, selectedLabelId, activeTasks, activePreset, todayYmd]);
 
   const selectedLabel = labels.find((l) => l.id === selectedLabelId) ?? null;
   const currentPresetMeta = PRESET_FILTERS.find((f) => f.id === activePreset)!;
 
-  const openCreateDialog = () => {
-    setEditingFilter(null);
-    setFormName('');
-    setFormDescription('');
-    setFormColor(FILTER_COLORS[0]);
-    setFormFavorite(false);
-    setFormPriority('all');
-    setFormProjectId('all');
-    setFormLabelId('all');
-    setFormStatus('todo');
-    setFormDueRange('all');
-    setFormSearch('');
-    setEditorOpen(true);
-  };
-
-  const openEditDialog = (filter: SavedFilter) => {
-    const c = parseFilterJson(filter.filterJson);
-    setEditingFilter(filter);
-    setFormName(filter.name);
-    setFormDescription(filter.description ?? '');
-    setFormColor(filter.color);
-    setFormFavorite(filter.isFavorite);
-    setFormPriority(c.priority ? (String(c.priority) as '1' | '2' | '3' | '4') : 'all');
-    setFormProjectId(c.projectId ?? 'all');
-    setFormLabelId(c.labelId ?? 'all');
-    setFormStatus(c.status ?? 'todo');
-    setFormDueRange(c.dueRange ?? 'all');
-    setFormSearch(c.search ?? '');
-    setEditorOpen(true);
-  };
-
-  const handleSaveFilter = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const trimmedName = formName.trim();
-    if (!trimmedName) {
-      toast.error('Filter name is required.');
-      return;
-    }
-
-    const criteria: SavedFilterCriteria = {
-      priority: formPriority === 'all' ? null : (Number(formPriority) as TaskPriority),
-      projectId: formProjectId === 'all' ? null : formProjectId,
-      labelId: formLabelId === 'all' ? null : formLabelId,
-      status: formStatus as TaskStatus | 'all',
-      dueRange: formDueRange,
-      search: formSearch.trim() || undefined,
-    };
-
+  const handleDuplicate = async (filter: CustomFilter) => {
     try {
-      if (editingFilter) {
-        const updated = await updateSavedFilter({
-          id: editingFilter.id,
-          name: trimmedName,
-          description: formDescription.trim() || null,
-          filterJson: JSON.stringify(criteria),
-          color: formColor,
-          isFavorite: formFavorite,
-        });
-        toast.success(`Updated filter "${updated.name}"`);
-        setSelectedSavedFilterId(updated.id);
-      } else {
-        const created = await createSavedFilter({
-          name: trimmedName,
-          description: formDescription.trim() || null,
-          filterJson: JSON.stringify(criteria),
-          color: formColor,
-          isFavorite: formFavorite,
-        });
-        toast.success(`Created filter "${created.name}"`);
-        setSelectedSavedFilterId(created.id);
-        setSelectedLabelId(null);
-        navigate(`/filters/${created.id}`);
-      }
-      setEditorOpen(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to save filter.');
+      const copy = await duplicateFilter(filter.id);
+      toast.success(`Duplicated "${filter.name}"`);
+      setSelectedFilterId(copy.id);
+      navigate(`/filters/${copy.id}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to duplicate filter.');
     }
   };
 
-  const handleToggleFavoriteFilter = async (filter: SavedFilter) => {
-    try {
-      await updateSavedFilter({id: filter.id, isFavorite: !filter.isFavorite});
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to update favorite status.');
-    }
+  const handleMoveFilter = async (index: number, delta: -1 | 1) => {
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= customFilters.length) return;
+    const ids = customFilters.map((f) => f.id);
+    const [item] = ids.splice(index, 1);
+    ids.splice(targetIdx, 0, item);
+    await reorderFilters(ids);
   };
 
-  const handleDeleteFilterConfirm = async () => {
+  const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
     const target = deleteTarget;
     setDeleteTarget(null);
     try {
-      await deleteSavedFilter(target.id);
-      toast.success(`Deleted filter "${target.name}"`);
-      if (selectedSavedFilterId === target.id) {
-        setSelectedSavedFilterId(null);
+      await deleteFilter(target.id);
+      toast.success(`Moved filter "${target.name}" to deleted filters`);
+      if (selectedFilterId === target.id) {
+        setSelectedFilterId(null);
         navigate('/filters');
       }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to delete filter.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to delete filter.');
     }
   };
+
+  const handleRestore = async (filter: CustomFilter) => {
+    try {
+      const restored = await restoreFilter(filter.id);
+      toast.success(`Restored filter "${restored.name}"`);
+      setSelectedFilterId(restored.id);
+      navigate(`/filters/${restored.id}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to restore filter.');
+    }
+  };
+
+  const displayedCount = selectedCustomFilter ? executedTotal : matchingTasks.length;
 
   return (
     <div className="space-y-6 pb-8">
@@ -337,7 +297,7 @@ export function FiltersPage() {
             Filters &amp; Custom Views
           </h1>
           <p className="text-sm text-content-secondary">
-            Save reusable filter combinations and slice tasks across Inbox, projects, and labels.
+            Build nested condition filters and save reusable slices across all your tasks.
           </p>
         </div>
 
@@ -346,7 +306,7 @@ export function FiltersPage() {
             <Tag className="h-3.5 w-3.5" />
             Manage Labels ({labels.length})
           </Button>
-          <Button type="button" variant="primary" size="sm" onClick={openCreateDialog}>
+          <Button type="button" variant="primary" size="sm" onClick={() => openBuilder()}>
             <Plus className="h-4 w-4" />
             New Custom Filter
           </Button>
@@ -354,86 +314,133 @@ export function FiltersPage() {
       </header>
 
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Filter Sidebar */}
+        {/* Left Sidebar */}
         <div className="lg:col-span-4 space-y-5">
           {/* Saved Custom Filters */}
-          <div className="rounded-xl border border-border-default bg-surface-card p-3 space-y-1.5">
-            <div className="flex items-center justify-between px-2 pb-1">
+          <div className="rounded-xl border border-border-default bg-surface-card p-3 space-y-2">
+            <div className="flex items-center justify-between px-1">
               <p className="text-xs font-semibold uppercase tracking-wider text-content-muted">
-                Saved Filters ({savedFilters.length})
+                Custom Filters ({customFilters.length})
               </p>
               <button
                 type="button"
-                onClick={openCreateDialog}
+                onClick={() => openBuilder()}
                 className="text-xs font-medium text-accent-primary hover:underline cursor-pointer"
               >
-                + Add
+                + New
               </button>
             </div>
 
-            {savedFilters.length === 0 ? (
+            {customFilters.length > 3 && (
+              <SearchInput
+                value={filterSearch}
+                onChange={(e) => setFilterSearch(e.target.value)}
+                onClear={() => setFilterSearch('')}
+                placeholder="Search saved filters..."
+              />
+            )}
+
+            {visibleCustomFilters.length === 0 ? (
               <p className="px-2 py-2 text-xs text-content-muted">
-                No custom filters saved yet. Click &ldquo;New Custom Filter&rdquo; to build one.
+                {customFilters.length === 0
+                  ? 'No custom filters saved yet. Click "New Custom Filter" to build one.'
+                  : 'No saved filters match that search.'}
               </p>
             ) : (
-              savedFilters.map((filter) => {
-                const active = selectedSavedFilterId === filter.id;
-                const count = applySavedFilterCriteria(
-                  allTasks,
-                  parseFilterJson(filter.filterJson),
-                  todayYmd,
-                ).length;
-
-                return (
-                  <div
-                    key={filter.id}
-                    onClick={() => {
-                      setSelectedSavedFilterId(filter.id);
-                      setSelectedLabelId(null);
-                      navigate(`/filters/${filter.id}`);
-                    }}
-                    className={cn(
-                      'group flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors cursor-pointer',
-                      active
-                        ? 'bg-surface-active text-accent-primary font-medium'
-                        : 'text-content-secondary hover:bg-surface-hover hover:text-content-main',
-                    )}
-                  >
-                    <span className="inline-flex items-center gap-2 min-w-0">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full shrink-0"
-                        style={{backgroundColor: filter.color}}
-                      />
-                      <span className="truncate">{filter.name}</span>
-                    </span>
-
+              <div className="space-y-1">
+                {visibleCustomFilters.map((filter, idx) => {
+                  const active = selectedFilterId === filter.id;
+                  return (
                     <div
-                      className="flex items-center gap-1 shrink-0"
-                      onClick={(e) => e.stopPropagation()}
+                      key={filter.id}
+                      onClick={() => {
+                        setSelectedFilterId(filter.id);
+                        setSelectedLabelId(null);
+                        navigate(`/filters/${filter.id}`);
+                      }}
+                      className={cn(
+                        'group flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors cursor-pointer',
+                        active
+                          ? 'bg-surface-active text-accent-primary font-medium'
+                          : 'text-content-secondary hover:bg-surface-hover hover:text-content-main',
+                      )}
                     >
-                      <button
-                        type="button"
-                        aria-label={filter.isFavorite ? 'Unpin filter' : 'Pin filter'}
-                        onClick={() => void handleToggleFavoriteFilter(filter)}
-                        className={cn(
-                          'rounded p-0.5 cursor-pointer',
-                          filter.isFavorite
-                            ? 'text-status-warning'
-                            : 'text-content-muted opacity-0 group-hover:opacity-100 hover:text-status-warning',
-                        )}
-                      >
-                        <Star
-                          className="h-3.5 w-3.5"
-                          fill={filter.isFavorite ? 'currentColor' : 'none'}
-                        />
-                      </button>
-                      <span className="font-mono text-xs text-content-muted tabular-nums">
-                        {count}
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <FilterIcon icon={filter.icon} color={filter.color} />
+                        <span className="truncate">{filter.name}</span>
                       </span>
+
+                      <div
+                        className="flex items-center gap-0.5 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {!filterSearch && customFilters.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              aria-label="Move filter up"
+                              disabled={idx === 0}
+                              onClick={() => void handleMoveFilter(idx, -1)}
+                              className="rounded p-0.5 text-content-muted opacity-0 group-hover:opacity-100 disabled:opacity-20 hover:text-content-main cursor-pointer"
+                            >
+                              <ArrowUp className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Move filter down"
+                              disabled={idx === customFilters.length - 1}
+                              onClick={() => void handleMoveFilter(idx, 1)}
+                              className="rounded p-0.5 text-content-muted opacity-0 group-hover:opacity-100 disabled:opacity-20 hover:text-content-main cursor-pointer"
+                            >
+                              <ArrowDown className="h-3 w-3" />
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={filter.isFavorite ? 'Unpin filter' : 'Pin filter'}
+                          onClick={() => void toggleFavorite(filter)}
+                          className={cn(
+                            'rounded p-0.5 cursor-pointer',
+                            filter.isFavorite
+                              ? 'text-status-warning'
+                              : 'text-content-muted opacity-0 group-hover:opacity-100 hover:text-status-warning',
+                          )}
+                        >
+                          <Star
+                            className="h-3.5 w-3.5"
+                            fill={filter.isFavorite ? 'currentColor' : 'none'}
+                          />
+                        </button>
+                      </div>
                     </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {deletedFilters.length > 0 && (
+              <div className="border-t border-border-subtle pt-2 space-y-1">
+                <p className="px-1 text-[11px] font-medium text-content-muted">
+                  Deleted Filters ({deletedFilters.length})
+                </p>
+                {deletedFilters.map((deleted) => (
+                  <div
+                    key={deleted.id}
+                    className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs text-content-muted"
+                  >
+                    <span className="truncate">{deleted.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleRestore(deleted)}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-accent-primary hover:bg-surface-hover cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Restore
+                    </button>
                   </div>
-                );
-              })
+                ))}
+              </div>
             )}
           </div>
 
@@ -445,13 +452,13 @@ export function FiltersPage() {
             {PRESET_FILTERS.map((preset) => {
               const Icon = preset.icon;
               const isSelected =
-                !selectedSavedFilterId && !selectedLabelId && activePreset === preset.id;
+                !selectedFilterId && !selectedLabelId && activePreset === preset.id;
               return (
                 <button
                   key={preset.id}
                   type="button"
                   onClick={() => {
-                    setSelectedSavedFilterId(null);
+                    setSelectedFilterId(null);
                     setSelectedLabelId(null);
                     setActivePreset(preset.id);
                     if (filterId) navigate('/filters');
@@ -497,13 +504,13 @@ export function FiltersPage() {
             ) : (
               <div className="space-y-1">
                 {labels.map((label) => {
-                  const active = !selectedSavedFilterId && selectedLabelId === label.id;
+                  const active = !selectedFilterId && selectedLabelId === label.id;
                   return (
                     <button
                       key={label.id}
                       type="button"
                       onClick={() => {
-                        setSelectedSavedFilterId(null);
+                        setSelectedFilterId(null);
                         setSelectedLabelId(label.id);
                         if (filterId) navigate('/filters');
                       }}
@@ -516,7 +523,7 @@ export function FiltersPage() {
                     >
                       <span className="inline-flex items-center gap-2 min-w-0">
                         <span
-                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          className="h-2.5 w-2.5 rounded-xs shrink-0"
                           style={{backgroundColor: label.color}}
                         />
                         <span className="truncate">{label.name}</span>
@@ -532,52 +539,59 @@ export function FiltersPage() {
           </div>
         </div>
 
-        {/* Filtered Results */}
+        {/* Main Results */}
         <div className="lg:col-span-8 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-default bg-surface-card px-4 py-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                {selectedSavedFilter && (
-                  <span
-                    className="h-2.5 w-2.5 rounded-full shrink-0"
-                    style={{backgroundColor: selectedSavedFilter.color}}
-                  />
+                {selectedCustomFilter && (
+                  <FilterIcon icon={selectedCustomFilter.icon} color={selectedCustomFilter.color} />
                 )}
                 <h2 className="font-display text-base font-semibold text-content-main truncate">
-                  {selectedSavedFilter
-                    ? selectedSavedFilter.name
+                  {selectedCustomFilter
+                    ? selectedCustomFilter.name
                     : selectedLabel
                       ? `Label: ${selectedLabel.name}`
                       : currentPresetMeta.label}
                 </h2>
               </div>
               <p className="text-xs text-content-secondary">
-                {selectedSavedFilter
-                  ? selectedSavedFilter.description || 'Custom saved filter criteria'
+                {selectedCustomFilter
+                  ? selectedCustomFilter.description ||
+                    `${selectedCustomFilter.queryDefinition.conditions.length} filter rules (${selectedCustomFilter.queryDefinition.logic.toUpperCase()})`
                   : selectedLabel
                     ? selectedLabel.description || 'Active tasks tagged with this label'
                     : currentPresetMeta.description}
               </p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="font-mono text-xs text-content-muted tabular-nums">
-                {matchingTasks.length} {matchingTasks.length === 1 ? 'task' : 'tasks'}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="font-mono text-xs text-content-muted tabular-nums mr-1">
+                {isExecuting
+                  ? 'Loading...'
+                  : `${displayedCount} ${displayedCount === 1 ? 'task' : 'tasks'}`}
               </span>
 
-              {selectedSavedFilter && (
+              {selectedCustomFilter && (
                 <>
                   <IconButton
                     label="Edit filter"
                     size="sm"
-                    onClick={() => openEditDialog(selectedSavedFilter)}
+                    onClick={() => openBuilder({filter: selectedCustomFilter})}
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </IconButton>
                   <IconButton
+                    label="Duplicate filter"
+                    size="sm"
+                    onClick={() => void handleDuplicate(selectedCustomFilter)}
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </IconButton>
+                  <IconButton
                     label="Delete filter"
                     size="sm"
-                    onClick={() => setDeleteTarget(selectedSavedFilter)}
+                    onClick={() => setDeleteTarget(selectedCustomFilter)}
                     className="text-status-danger hover:text-status-danger"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -638,181 +652,22 @@ export function FiltersPage() {
               showDueTimes={prefs.showDueTimes}
             />
           )}
+
+          {selectedCustomFilter && executedHasMore && (
+            <div className="pt-2 text-center">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={isExecuting}
+                onClick={() => void runSelectedCustomFilter(executedTasks.length, true)}
+              >
+                Load More Tasks ({executedTasks.length} of {executedTotal})
+              </Button>
+            </div>
+          )}
         </div>
       </div>
-
-      {/* Create / Edit Saved Filter Dialog */}
-      <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{editingFilter ? 'Edit Custom Filter' : 'New Custom Filter'}</DialogTitle>
-            <DialogDescription>
-              Combine priority, project, label, schedule range, and keywords into a reusable view.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={(e) => void handleSaveFilter(e)} className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-content-secondary">Filter Name *</label>
-              <Input
-                value={formName}
-                onChange={(e) => setFormName(e.target.value)}
-                placeholder="e.g., Urgent Engineering Tasks"
-                autoFocus
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-content-secondary">Description</label>
-              <Input
-                value={formDescription}
-                onChange={(e) => setFormDescription(e.target.value)}
-                placeholder="Optional short note..."
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-content-secondary">Priority</label>
-                <Select
-                  value={formPriority}
-                  onValueChange={(val) => setFormPriority(val as typeof formPriority)}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Any Priority</SelectItem>
-                    <SelectItem value="1">P1 · Urgent</SelectItem>
-                    <SelectItem value="2">P2 · High</SelectItem>
-                    <SelectItem value="3">P3 · Medium</SelectItem>
-                    <SelectItem value="4">P4 · Low</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-content-secondary">Status</label>
-                <Select
-                  value={formStatus}
-                  onValueChange={(val) => setFormStatus(val as typeof formStatus)}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="todo">Active (To Do)</SelectItem>
-                    <SelectItem value="completed">Completed</SelectItem>
-                    <SelectItem value="all">All Statuses</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-content-secondary">Project</label>
-                <Select value={formProjectId} onValueChange={setFormProjectId}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Projects</SelectItem>
-                    <SelectItem value="__inbox__">Inbox</SelectItem>
-                    {projects
-                      .filter((p) => !p.isArchived)
-                      .map((p) => (
-                        <SelectItem key={p.id} value={p.id}>
-                          {p.name}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-content-secondary">Label</label>
-                <Select value={formLabelId} onValueChange={setFormLabelId}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Any Label</SelectItem>
-                    {labels.map((l) => (
-                      <SelectItem key={l.id} value={l.id}>
-                        {l.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-content-secondary">Due Range</label>
-                <Select
-                  value={formDueRange}
-                  onValueChange={(val) => setFormDueRange(val as typeof formDueRange)}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Any Date</SelectItem>
-                    <SelectItem value="overdue">Overdue</SelectItem>
-                    <SelectItem value="today">Due Today</SelectItem>
-                    <SelectItem value="upcoming">Upcoming</SelectItem>
-                    <SelectItem value="no_date">No Due Date</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-content-secondary">
-                  Contains Keyword
-                </label>
-                <Input
-                  value={formSearch}
-                  onChange={(e) => setFormSearch(e.target.value)}
-                  placeholder="Optional text match..."
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-4 pt-1">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-medium text-content-secondary">Color:</span>
-                <div className="flex items-center gap-1.5">
-                  {FILTER_COLORS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setFormColor(c)}
-                      className={cn(
-                        'h-5 w-5 rounded-full cursor-pointer transition-transform',
-                        formColor === c && 'ring-2 ring-offset-2 ring-accent-primary scale-110',
-                      )}
-                      style={{backgroundColor: c}}
-                      aria-label={`Select color ${c}`}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <label className="flex items-center gap-2 text-xs text-content-secondary cursor-pointer">
-                <Switch checked={formFavorite} onCheckedChange={setFormFavorite} />
-                <span>Pin to Favorites</span>
-              </label>
-            </div>
-
-            <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => setEditorOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" disabled={!formName.trim()}>
-                {editingFilter ? 'Save Changes' : 'Create Filter'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}
@@ -822,12 +677,12 @@ export function FiltersPage() {
         title="Delete custom filter?"
         description={
           deleteTarget
-            ? `Filter "${deleteTarget.name}" will be removed. Your tasks will not be affected.`
+            ? `Filter "${deleteTarget.name}" will be moved to deleted filters and can be restored later. Your tasks will not be affected.`
             : ''
         }
         confirmLabel="Delete Filter"
         variant="danger"
-        onConfirm={() => void handleDeleteFilterConfirm()}
+        onConfirm={() => void handleDeleteConfirm()}
       />
     </div>
   );

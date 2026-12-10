@@ -12,6 +12,7 @@ import {ProjectDetailPage} from '@/features/projects/ProjectDetailPage';
 import {LabelsPage} from '@/features/labels/LabelsPage';
 import {FavoritesPage} from '@/features/favorites/FavoritesPage';
 import {FiltersPage} from '@/features/filters/FiltersPage';
+import {SearchPage} from '@/features/search/SearchPage';
 import {SettingsPage} from '@/features/settings/SettingsPage';
 import {useNavigationStore} from '@/stores/navigationStore';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
@@ -73,6 +74,11 @@ const ROUTE_META_MAP: Record<string, RouteMeta> = {
     id: 'filters',
     title: 'Filters',
     breadcrumbs: [{label: 'Workspace', path: '/'}, {label: 'Filters'}],
+  },
+  '/search': {
+    id: 'search',
+    title: 'Search',
+    breadcrumbs: [{label: 'Workspace', path: '/'}, {label: 'Search'}],
   },
   '/settings': {
     id: 'settings',
@@ -140,6 +146,7 @@ export function AppRouter() {
           <Route path="/favorites" element={<FavoritesPage />} />
           <Route path="/filters" element={<FiltersPage />} />
           <Route path="/filters/:filterId" element={<FiltersPage />} />
+          <Route path="/search" element={<SearchPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

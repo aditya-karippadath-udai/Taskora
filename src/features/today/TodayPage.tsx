@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   AlertCircle,
   CalendarCheck2,
@@ -15,6 +15,8 @@ import {SectionHeader} from '@/components/common/section-header';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {LoadingIndicator} from '@/components/ui/loading-indicator';
+import {InlineViewFilterBar} from '@/features/filters/components/InlineViewFilterBar';
+import type {FilterScopeOverride} from '@/features/filters/types/filter';
 import {TaskList} from '@/features/tasks/components/TaskList';
 import {TaskBoardView} from '@/features/tasks/components/TaskBoardView';
 import {TaskTableView} from '@/features/tasks/components/TaskTableView';
@@ -39,6 +41,7 @@ export function TodayPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('all');
   const [boardGroupMode, setBoardGroupMode] = useState<BoardGroupMode>('priority');
+  const [viewFilterIds, setViewFilterIds] = useState<Set<string> | null>(null);
 
   const todayTasks = useTaskStore((state) => state.todayTasks);
   const isLoading = useTaskStore((state) => state.isLoading);
@@ -59,21 +62,32 @@ export function TodayPage() {
     void loadPreferences(SCOPE_KEY);
   }, [loadPreferences]);
 
+  const scopeOverride = useMemo<FilterScopeOverride>(
+    () => ({scope: 'today', includeCompleted: prefs.showCompleted}),
+    [prefs.showCompleted],
+  );
+
+  const handleViewFilterChange = useCallback((ids: Set<string> | null) => {
+    setViewFilterIds(ids);
+  }, []);
+
   const todayYmd = getLocalTodayYmd();
   const tomorrowYmd = addDaysLocalYmd(1);
 
-  const overdueFiltered = useMemo(
-    () => filterTasksByPriority(todayTasks.overdue, priorityFilter),
-    [todayTasks.overdue, priorityFilter],
-  );
-  const dueTodayFiltered = useMemo(
-    () => filterTasksByPriority(todayTasks.dueToday, priorityFilter),
-    [todayTasks.dueToday, priorityFilter],
-  );
-  const completedTodayFiltered = useMemo(
-    () => filterTasksByPriority(todayTasks.completedToday, priorityFilter),
-    [todayTasks.completedToday, priorityFilter],
-  );
+  const overdueFiltered = useMemo(() => {
+    const base = filterTasksByPriority(todayTasks.overdue, priorityFilter);
+    return viewFilterIds ? base.filter((t) => viewFilterIds.has(t.id)) : base;
+  }, [todayTasks.overdue, priorityFilter, viewFilterIds]);
+
+  const dueTodayFiltered = useMemo(() => {
+    const base = filterTasksByPriority(todayTasks.dueToday, priorityFilter);
+    return viewFilterIds ? base.filter((t) => viewFilterIds.has(t.id)) : base;
+  }, [todayTasks.dueToday, priorityFilter, viewFilterIds]);
+
+  const completedTodayFiltered = useMemo(() => {
+    const base = filterTasksByPriority(todayTasks.completedToday, priorityFilter);
+    return viewFilterIds ? base.filter((t) => viewFilterIds.has(t.id)) : base;
+  }, [todayTasks.completedToday, priorityFilter, viewFilterIds]);
 
   const allDayTasks = useMemo(() => dueTodayFiltered.filter((t) => !t.dueTime), [dueTodayFiltered]);
   const scheduledTimedTasks = useMemo(
@@ -170,6 +184,12 @@ export function TodayPage() {
           Schedule Today
         </Button>
       </form>
+
+      <InlineViewFilterBar
+        scopeOverride={scopeOverride}
+        placeholder="Filter Today's tasks (e.g. priority:p1, has:reminder, label:urgent)..."
+        onMatchedIdsChange={handleViewFilterChange}
+      />
 
       <TaskViewToolbar
         scopeKey={SCOPE_KEY}

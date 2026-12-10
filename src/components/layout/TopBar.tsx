@@ -92,7 +92,7 @@ export function TopBar() {
         <Button
           variant="secondary"
           size="sm"
-          onClick={openSearch}
+          onClick={() => openSearch()}
           className="gap-2.5 text-content-secondary hover:text-content-main"
         >
           <Search className="h-3.5 w-3.5" />

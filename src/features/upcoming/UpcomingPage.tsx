@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   AlertCircle,
   CalendarCheck2,
@@ -12,6 +12,8 @@ import {toast} from 'sonner';
 import {PageHeader} from '@/components/common/page-header';
 import {EmptyState} from '@/components/common/empty-state';
 import {Button} from '@/components/ui/button';
+import {InlineViewFilterBar} from '@/features/filters/components/InlineViewFilterBar';
+import type {FilterScopeOverride} from '@/features/filters/types/filter';
 import {TaskList} from '@/features/tasks/components/TaskList';
 import {BulkActionToolbar} from '@/features/tasks/components/BulkActionToolbar';
 import {CalendarView, type CalendarViewMode} from '@/features/calendar/CalendarView';
@@ -31,6 +33,7 @@ export function UpcomingPage() {
   const [calendarMode, setCalendarMode] = useState<CalendarViewMode>('monthly');
   const [selectedDateYmd, setSelectedDateYmd] = useState<string>(getLocalTodayYmd());
   const [showOverdueTasks, setShowOverdueTasks] = useState(false);
+  const [viewFilterIds, setViewFilterIds] = useState<Set<string> | null>(null);
 
   const allTasks = useTaskStore((state) => state.allTasks);
   const upcomingTasksStore = useTaskStore((state) => state.upcomingTasks);
@@ -39,6 +42,15 @@ export function UpcomingPage() {
   const bulkUpdateTasks = useTaskStore((state) => state.bulkUpdateTasks);
   const openTaskEditor = useUIStore((state) => state.openTaskEditor);
   const openQuickAdd = useUIStore((state) => state.openQuickAdd);
+
+  const scopeOverride = useMemo<FilterScopeOverride>(
+    () => ({scope: 'upcoming', includeCompleted: false}),
+    [],
+  );
+
+  const handleViewFilterChange = useCallback((ids: Set<string> | null) => {
+    setViewFilterIds(ids);
+  }, []);
 
   const todayYmd = getLocalTodayYmd();
   const tomorrowYmd = addDaysLocalYmd(1);
@@ -49,13 +61,18 @@ export function UpcomingPage() {
         ? upcomingTasksStore
         : allTasks.filter((t) => t.status === 'todo' && t.dueDate !== null && t.dueDate > todayYmd);
     return [...source]
-      .filter((t) => t.status === 'todo' && Boolean(t.dueDate))
+      .filter(
+        (t) =>
+          t.status === 'todo' &&
+          Boolean(t.dueDate) &&
+          (viewFilterIds === null || viewFilterIds.has(t.id)),
+      )
       .sort((a, b) => {
         const dateCmp = (a.dueDate ?? '').localeCompare(b.dueDate ?? '');
         if (dateCmp !== 0) return dateCmp;
         return (a.dueTime ?? '99:99').localeCompare(b.dueTime ?? '99:99');
       });
-  }, [upcomingTasksStore, allTasks, todayYmd]);
+  }, [upcomingTasksStore, allTasks, todayYmd, viewFilterIds]);
 
   const overdueTasks = useMemo(
     () =>
@@ -91,10 +108,17 @@ export function UpcomingPage() {
     }));
   }, [futureTasks, todayYmd, tomorrowYmd]);
 
-  // For CalendarView, pass all active tasks with dueDate
+  // For CalendarView, pass all active tasks with dueDate (respecting active view filter)
   const calendarTasks = useMemo(
-    () => allTasks.filter((t) => Boolean(t.dueDate) && !t.deletedAt && !t.isArchived),
-    [allTasks],
+    () =>
+      allTasks.filter(
+        (t) =>
+          Boolean(t.dueDate) &&
+          !t.deletedAt &&
+          !t.isArchived &&
+          (viewFilterIds === null || viewFilterIds.has(t.id)),
+      ),
+    [allTasks, viewFilterIds],
   );
 
   useEffect(() => {
@@ -212,6 +236,12 @@ export function UpcomingPage() {
           )}
         </div>
       )}
+
+      <InlineViewFilterBar
+        scopeOverride={scopeOverride}
+        placeholder="Filter Upcoming schedule (e.g. due:thisweek project:Work, priority:p1)..."
+        onMatchedIdsChange={handleViewFilterChange}
+      />
 
       <BulkActionToolbar scopeKey={SCOPE_KEY} allTaskIdsInScope={futureTasks.map((t) => t.id)} />
 

@@ -88,6 +88,19 @@ Taskora is a standalone, local-first desktop productivity and task management wo
   - Parses explicit reminders (`"Remind me at 9 AM tomorrow..."`, `"remind me 10 minutes before"`, `"remind me one day before"`, `"remind me again in 15 minutes"`) while warning on vague phrases (`"remind me earlier"`) and preserving plain titles (`"Remind me to buy groceries"`).
   - Full `ReminderConfigSection` inside Quick Add, Task Form, Task Details, and Recurrence Series Editor, plus live **General (Tray/Autostart/Capabilities)** and **Notifications (Controls/Quiet Hours/Upcoming/History)** tabs in Settings.
 
+### Phase 8: Advanced Search & Custom Filters
+- **SQLite Migration v7 (`src-tauri/src/database/migrations.rs`)**:
+  - Added `custom_filters` (structured JSON `query_definition`, `query_version`, `icon`, `color`, `position`, `is_favorite`, `deleted_at`), singleton `search_settings`, `result_count` & `is_saved_as_filter` columns on `recent_searches`, 5 performance indexes on `tasks`, and `tasks_fts` FTS5 virtual table with automatic insert/update/delete synchronization triggers (plus automatic migration of legacy `saved_filters`).
+- **Rust Search & Filter Engine (`src-tauri/src/services/search/`, `src-tauri/src/services/filters/`) & Web Parity (`src/features/search/`, `src/features/filters/`)**:
+  - **Structured Query Language**: Supports plain keywords, partial/case-insensitive matching, multi-term AND, quoted phrases (`"code review"`), negative exclusions (`-archived`), boolean `AND`/`OR`/`NOT` with parentheses, and 12 operators: `priority:p1..p4`, `status:active|completed|overdue|archived`, `due:today|tomorrow|yesterday|overdue|overdue>Nd|thisweek|nextweek|thismonth|nextmonth|next7days|none|YYYY-MM-DD|<...|>...|..`, `project:`, `section:`, `label:`, `recurring:`, `has:reminder|no-reminder`, `favorite:`, `duration:>30m|<2h|>=90m`, `created:`, and `completed:`.
+  - **Parameterized SQL & Scale Optimization**: Compiles validated ASTs and custom filter trees strictly to parameterized SQL (`?1`, `?2`, ...), leverages `tasks_fts` with `LIKE` fallback, uses batch label hydration (no N+1 queries), and caps/paginates results cleanly across 10,000+ tasks.
+- **Tauri Backend Commands (`src-tauri/src/commands/search.rs`, `src-tauri/src/commands/filters.rs`)**:
+  - `search_all`, `search_tasks`, `validate_search_query`, `get_search_suggestions`, `get_search_history`, `save_search_history`, `delete_search_history_entry`, `clear_search_history`, `mark_search_saved_as_filter`, `get_search_settings`, `update_search_settings`, `list_custom_filters`, `get_custom_filter`, `create_custom_filter`, `update_custom_filter`, `delete_custom_filter`, `restore_custom_filter`, `duplicate_custom_filter`, `reorder_custom_filters`, `validate_filter_definition`, `preview_custom_filter`, and `execute_custom_filter`.
+- **UI, Views & Shortcuts**:
+  - Upgraded **Global Search (`Ctrl+K`)** with operator autocomplete (`Tab`/`ArrowUp`/`ArrowDown`/`Enter`), categorized result tabs (`All`, `Tasks`, `Projects`, `Sections`, `Labels`, `Filters`, `Settings`), safe highlighted matches, persistent history, `Ctrl+Enter` full results page (`/search`), and `Ctrl+S` save-as-filter conversion.
+  - **Custom Filter Builder (`Ctrl+Shift+F`)** with nested `AND`/`OR` condition groups across all 13 fields, live preview, custom icons/colors, soft-delete/restore (without deleting tasks), and duplicate/reorder/favorite controls in **Filters (`/filters`)**, **Sidebar**, and **Favorites**.
+  - **Inline View Filtering (`InlineViewFilterBar`)** integrated across **Inbox**, **Today**, **Upcoming**, **Anytime**, **Completed**, **Projects**, **Labels**, and **Favorites**, plus a dedicated **Search & Filters** tab in **Settings**.
+
 ---
 
 ## Development & Test Commands

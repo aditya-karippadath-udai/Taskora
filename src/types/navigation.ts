@@ -10,6 +10,7 @@ export type AppRouteId =
   | 'labels'
   | 'favorites'
   | 'filters'
+  | 'search'
   | 'settings';
 
 export interface BreadcrumbItem {

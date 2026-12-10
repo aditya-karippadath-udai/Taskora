@@ -7,6 +7,24 @@ export interface KeyboardShortcutEntry {
 
 export const KEYBOARD_SHORTCUTS: KeyboardShortcutEntry[] = [
   {id: 'global-search', keys: ['Ctrl', 'K'], action: 'Open global search', category: 'global'},
+  {
+    id: 'search-full-page',
+    keys: ['Ctrl', 'Enter'],
+    action: 'Open full search results page from search modal',
+    category: 'global',
+  },
+  {
+    id: 'save-search-filter',
+    keys: ['Ctrl', 'S'],
+    action: 'Save current search query as a custom filter',
+    category: 'global',
+  },
+  {
+    id: 'open-filter-builder',
+    keys: ['Ctrl', 'Shift', 'F'],
+    action: 'Open Custom Filter Builder',
+    category: 'global',
+  },
   {id: 'quick-add', keys: ['Ctrl', 'N'], action: 'Create new task', category: 'tasks'},
   {id: 'nav-inbox', keys: ['Ctrl', '1'], action: 'Navigate to Inbox', category: 'navigation'},
   {id: 'nav-today', keys: ['Ctrl', '2'], action: 'Navigate to Today', category: 'navigation'},

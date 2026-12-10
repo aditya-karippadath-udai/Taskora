@@ -1,10 +1,14 @@
-import {useMemo} from 'react';
+import {useCallback, useMemo, useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {FolderKanban, SlidersHorizontal, Star} from 'lucide-react';
 import {toast} from 'sonner';
 import {Button} from '@/components/ui/button';
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card';
 import {IconButton} from '@/components/ui/icon-button';
+import {FilterIcon} from '@/features/filters/components/FilterIcon';
+import {InlineViewFilterBar} from '@/features/filters/components/InlineViewFilterBar';
+import {useFilterStore} from '@/features/filters/stores/filterStore';
+import type {CustomFilter, FilterScopeOverride} from '@/features/filters/types/filter';
 import {ProjectIcon} from '@/features/projects/components/ProjectIcon';
 import {TaskList} from '@/features/tasks/components/TaskList';
 import {BulkActionToolbar} from '@/features/tasks/components/BulkActionToolbar';
@@ -15,21 +19,37 @@ const SCOPE_KEY = 'favorites';
 
 export function FavoritesPage() {
   const navigate = useNavigate();
+  const [viewFilterIds, setViewFilterIds] = useState<Set<string> | null>(null);
 
   const favoriteProjects = useProjectStore((state) => state.favoriteProjects);
   const updateProject = useProjectStore((state) => state.updateProject);
   const allTasks = useTaskStore((state) => state.allTasks);
-  const savedFilters = useTaskStore((state) => state.savedFilters);
-  const updateSavedFilter = useTaskStore((state) => state.updateSavedFilter);
+  const customFilters = useFilterStore((state) => state.filters);
+  const toggleFilterFavorite = useFilterStore((state) => state.toggleFavorite);
 
   const favoriteFilters = useMemo(
-    () => savedFilters.filter((filter) => filter.isFavorite),
-    [savedFilters],
+    () => customFilters.filter((filter) => filter.isFavorite),
+    [customFilters],
   );
 
+  const scopeOverride = useMemo<FilterScopeOverride>(
+    () => ({scope: 'favorites', includeCompleted: false}),
+    [],
+  );
+
+  const handleViewFilterChange = useCallback((ids: Set<string> | null) => {
+    setViewFilterIds(ids);
+  }, []);
+
   const favoriteTasks = useMemo(
-    () => allTasks.filter((task) => task.isFavorite && task.status === 'todo'),
-    [allTasks],
+    () =>
+      allTasks.filter(
+        (task) =>
+          task.isFavorite &&
+          task.status === 'todo' &&
+          (viewFilterIds === null || viewFilterIds.has(task.id)),
+      ),
+    [allTasks, viewFilterIds],
   );
 
   const handleUnpinProject = async (id: string, name: string) => {
@@ -41,10 +61,10 @@ export function FavoritesPage() {
     }
   };
 
-  const handleUnpinFilter = async (id: string, name: string) => {
+  const handleUnpinFilter = async (filter: CustomFilter) => {
     try {
-      await updateSavedFilter({id, isFavorite: false});
-      toast.success(`Removed filter "${name}" from Favorites`);
+      await toggleFilterFavorite(filter);
+      toast.success(`Removed filter "${filter.name}" from Favorites`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Unable to unpin filter.');
     }
@@ -57,8 +77,8 @@ export function FavoritesPage() {
           Favorites
         </h1>
         <p className="text-sm text-content-secondary">
-          Quick access to your pinned projects, favorite filters, and starred tasks across the
-          workspace.
+          Quick access to your pinned projects, favorite custom filters, and starred tasks across
+          the workspace.
         </p>
       </header>
 
@@ -127,9 +147,9 @@ export function FavoritesPage() {
                       </span>
                       <span>{pct}%</span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-secondary">
+                    <div className="h-1.5 w-full overflow-hidden rounded-sm bg-surface-secondary">
                       <div
-                        className="h-full rounded-full transition-all duration-300"
+                        className="h-full rounded-sm transition-all duration-300"
                         style={{width: `${pct}%`, backgroundColor: project.color}}
                       />
                     </div>
@@ -141,7 +161,7 @@ export function FavoritesPage() {
         )}
       </section>
 
-      {/* Favorite Saved Filters */}
+      {/* Favorite Custom Filters */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-content-main">
@@ -158,7 +178,7 @@ export function FavoritesPage() {
             <CardContent className="py-6 text-center space-y-1">
               <p className="text-sm font-medium text-content-main">No favorite filters pinned</p>
               <p className="text-xs text-content-secondary">
-                Star a saved filter on the Filters page to pin it to Favorites and your sidebar.
+                Star a custom filter on the Filters page to pin it to Favorites and your sidebar.
               </p>
             </CardContent>
           </Card>
@@ -173,17 +193,14 @@ export function FavoritesPage() {
                 <CardHeader className="pb-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full shrink-0"
-                        style={{backgroundColor: filter.color}}
-                      />
+                      <FilterIcon icon={filter.icon} color={filter.color} className="h-4 w-4" />
                       <CardTitle className="truncate text-sm">{filter.name}</CardTitle>
                     </div>
                     <div onClick={(e) => e.stopPropagation()}>
                       <IconButton
                         label={`Unpin filter ${filter.name}`}
                         size="sm"
-                        onClick={() => void handleUnpinFilter(filter.id, filter.name)}
+                        onClick={() => void handleUnpinFilter(filter)}
                         className="text-status-warning"
                       >
                         <Star className="h-4 w-4" fill="currentColor" />
@@ -208,6 +225,12 @@ export function FavoritesPage() {
           Starred Tasks ({favoriteTasks.length})
         </h2>
 
+        <InlineViewFilterBar
+          scopeOverride={scopeOverride}
+          placeholder="Filter starred tasks (e.g. priority:p1, due:today, project:Work)..."
+          onMatchedIdsChange={handleViewFilterChange}
+        />
+
         <BulkActionToolbar
           scopeKey={SCOPE_KEY}
           allTaskIdsInScope={favoriteTasks.map((t) => t.id)}
@@ -216,7 +239,7 @@ export function FavoritesPage() {
         {favoriteTasks.length === 0 ? (
           <Card>
             <CardContent className="py-8 text-center space-y-1">
-              <p className="text-sm font-medium text-content-main">No starred tasks yet</p>
+              <p className="text-sm font-medium text-content-main">No starred tasks matching</p>
               <p className="text-xs text-content-secondary">
                 Click the star icon on any task to keep high-impact items highlighted here.
               </p>

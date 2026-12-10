@@ -11,6 +11,7 @@ import {
   Moon,
   Palette,
   RefreshCw,
+  Search,
   Settings2,
   Sun,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ import {
 } from '@/components/ui/select';
 import {NotificationSettings} from '@/features/settings/components/NotificationSettings';
 import {ReminderSettings} from '@/features/settings/components/ReminderSettings';
+import {SearchFilterSettings} from '@/features/settings/components/SearchFilterSettings';
 import {desktopService} from '@/features/reminders/services/desktopService';
 import {useReminderStore} from '@/features/reminders/stores/reminderStore';
 import type {NotificationCloseBehavior} from '@/features/reminders/types/notification';
@@ -41,9 +43,16 @@ import type {ThemeMode} from '@/types/theme';
 import {APP_IDENTIFIER, APP_NAME, APP_PHASE, APP_VERSION} from '@/utils/constants';
 import {cn} from '@/utils/cn';
 
-type SettingsTab = 'appearance' | 'general' | 'notifications' | 'data' | 'about';
+type SettingsTab = 'appearance' | 'general' | 'notifications' | 'search' | 'data' | 'about';
 
-const VALID_TABS: SettingsTab[] = ['appearance', 'general', 'notifications', 'data', 'about'];
+const VALID_TABS: SettingsTab[] = [
+  'appearance',
+  'general',
+  'notifications',
+  'search',
+  'data',
+  'about',
+];
 
 function SettingRow({
   title,
@@ -217,6 +226,10 @@ export function SettingsPage() {
           <TabsTrigger value="notifications" className="gap-1.5">
             <Bell className="h-3.5 w-3.5" />
             Notifications
+          </TabsTrigger>
+          <TabsTrigger value="search" className="gap-1.5">
+            <Search className="h-3.5 w-3.5" />
+            Search & Filters
           </TabsTrigger>
           <TabsTrigger value="data" className="gap-1.5">
             <Database className="h-3.5 w-3.5" />
@@ -490,6 +503,11 @@ export function SettingsPage() {
         <TabsContent value="notifications" className="space-y-6">
           <NotificationSettings />
           <ReminderSettings />
+        </TabsContent>
+
+        {/* Search & Filters */}
+        <TabsContent value="search" className="space-y-6">
+          <SearchFilterSettings />
         </TabsContent>
 
         {/* Data & Storage */}

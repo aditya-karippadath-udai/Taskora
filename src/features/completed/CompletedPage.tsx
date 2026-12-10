@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import {CheckCircle2, RotateCcw, Trash2} from 'lucide-react';
 import {toast} from 'sonner';
 import {PageHeader} from '@/components/common/page-header';
@@ -14,6 +14,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {InlineViewFilterBar} from '@/features/filters/components/InlineViewFilterBar';
+import type {FilterScopeOverride} from '@/features/filters/types/filter';
 import {TaskCheckbox} from '@/features/tasks/components/TaskCheckbox';
 import {TaskPriorityIndicator} from '@/features/tasks/components/TaskPriority';
 import type {CompletedDateGroup, Task} from '@/features/tasks/types/task';
@@ -36,6 +38,7 @@ export function CompletedPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFilter, setDateFilter] = useState<'all' | CompletedDateGroup>('all');
   const [permDeleteTarget, setPermDeleteTarget] = useState<Task | null>(null);
+  const [viewFilterIds, setViewFilterIds] = useState<Set<string> | null>(null);
 
   const [pagedCompleted, setPagedCompleted] = useState<Task[]>([]);
   const [totalCompletedCount, setTotalCompletedCount] = useState<number>(0);
@@ -102,12 +105,31 @@ export function CompletedPage() {
     }
   };
 
+  const scopeOverride = useMemo<FilterScopeOverride>(
+    () => ({scope: 'completed', includeCompleted: true}),
+    [],
+  );
+
+  const handleViewFilterChange = useCallback((ids: Set<string> | null) => {
+    setViewFilterIds(ids);
+  }, []);
+
+  const filteredCompletedTasks = useMemo(
+    () =>
+      viewFilterIds === null
+        ? pagedCompleted
+        : pagedCompleted.filter((t) => viewFilterIds.has(t.id)),
+    [pagedCompleted, viewFilterIds],
+  );
+
   const groupedCompleted = useMemo(() => {
     return GROUP_META.map((group) => ({
       ...group,
-      tasks: pagedCompleted.filter((task) => getCompletedDateGroup(task.completedAt) === group.key),
+      tasks: filteredCompletedTasks.filter(
+        (task) => getCompletedDateGroup(task.completedAt) === group.key,
+      ),
     })).filter((group) => group.tasks.length > 0);
-  }, [pagedCompleted]);
+  }, [filteredCompletedTasks]);
 
   const filteredDeleted = useMemo(() => {
     const trimmed = searchQuery.trim().toLowerCase();
@@ -215,6 +237,12 @@ export function CompletedPage() {
 
         {/* Completed History Tab */}
         <TabsContent value="completed" className="space-y-6">
+          <InlineViewFilterBar
+            scopeOverride={scopeOverride}
+            placeholder="Filter completed history (e.g. completed:thisweek, project:Work, priority:p1)..."
+            onMatchedIdsChange={handleViewFilterChange}
+          />
+
           {groupedCompleted.length === 0 ? (
             <EmptyState
               icon={CheckCircle2}

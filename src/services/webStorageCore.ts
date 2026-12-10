@@ -1,3 +1,4 @@
+import type {CustomFilter, FilterConditionNode} from '@/features/filters/types/filter';
 import type {Label} from '@/features/labels/types/label';
 import type {Project, ProjectTemplate, Section} from '@/features/projects/types/project';
 import type {RecurrenceRule, TaskRecurrenceLink} from '@/features/recurrence/types/recurrence';
@@ -6,6 +7,7 @@ import type {
   NotificationSettings,
 } from '@/features/reminders/types/notification';
 import type {Reminder} from '@/features/reminders/types/reminder';
+import type {SearchHistoryEntry, SearchSettings} from '@/features/search/types/search';
 import type {
   RecentSearchItem,
   SavedFilter,
@@ -25,6 +27,8 @@ export const STORAGE_KEYS = {
   RECENT_SEARCHES: 'taskora-web-recent-searches-v1',
   VIEW_PREFERENCES: 'taskora-web-view-preferences-v1',
   SAVED_FILTERS: 'taskora-web-saved-filters-v1',
+  CUSTOM_FILTERS: 'taskora-web-custom-filters-v1',
+  SEARCH_SETTINGS: 'taskora-web-search-settings-v1',
   RECURRENCE_RULES: 'taskora-web-recurrence-rules-v1',
   TASK_RECURRENCE: 'taskora-web-task-recurrence-v1',
   REMINDERS: 'taskora-web-reminders-v1',
@@ -235,6 +239,189 @@ export function readSavedFilters(): SavedFilter[] {
 
 export function writeSavedFilters(filters: SavedFilter[]): void {
   writeArray(STORAGE_KEYS.SAVED_FILTERS, filters);
+}
+
+export function readSearchHistoryEntries(): SearchHistoryEntry[] {
+  return readArray<RecentSearchItem & Partial<SearchHistoryEntry>>(
+    STORAGE_KEYS.RECENT_SEARCHES,
+  ).map((item) => ({
+    id: item.id,
+    query: item.query,
+    searchedAt: item.searchedAt,
+    resultCount: typeof item.resultCount === 'number' ? item.resultCount : 0,
+    isSavedAsFilter: Boolean(item.isSavedAsFilter),
+  }));
+}
+
+export function writeSearchHistoryEntries(items: SearchHistoryEntry[]): void {
+  writeArray(STORAGE_KEYS.RECENT_SEARCHES, items);
+}
+
+function convertLegacySavedFilter(legacy: SavedFilter): CustomFilter {
+  const conditions: FilterConditionNode[] = [];
+  let idx = 0;
+  try {
+    const parsed = JSON.parse(legacy.filterJson) as {
+      priority?: string | number;
+      status?: string;
+      projectId?: string;
+      labelId?: string;
+      dueWindow?: string;
+      search?: string;
+    };
+    if (
+      parsed.priority &&
+      parsed.priority !== 'all' &&
+      [1, 2, 3, 4].includes(Number(parsed.priority))
+    ) {
+      idx += 1;
+      conditions.push({
+        kind: 'condition',
+        id: `migrated-${idx}`,
+        field: 'priority',
+        operator: 'is',
+        value: Number(parsed.priority),
+      });
+    }
+    if (parsed.status && parsed.status !== 'all') {
+      idx += 1;
+      conditions.push({
+        kind: 'condition',
+        id: `migrated-${idx}`,
+        field: 'status',
+        operator: 'is',
+        value: parsed.status === 'todo' ? 'active' : parsed.status,
+      });
+    }
+    if (parsed.projectId && parsed.projectId !== 'all') {
+      idx += 1;
+      conditions.push({
+        kind: 'condition',
+        id: `migrated-${idx}`,
+        field: 'project',
+        operator: 'is',
+        value: parsed.projectId,
+      });
+    }
+    if (parsed.labelId && parsed.labelId !== 'all') {
+      idx += 1;
+      conditions.push({
+        kind: 'condition',
+        id: `migrated-${idx}`,
+        field: 'label',
+        operator: 'has',
+        value: parsed.labelId,
+      });
+    }
+    if (parsed.dueWindow && parsed.dueWindow !== 'all') {
+      idx += 1;
+      if (parsed.dueWindow === 'no_date') {
+        conditions.push({
+          kind: 'condition',
+          id: `migrated-${idx}`,
+          field: 'due_date',
+          operator: 'is_empty',
+          value: null,
+        });
+      } else {
+        const mapped =
+          parsed.dueWindow === 'this_week'
+            ? 'this_week'
+            : parsed.dueWindow === 'today' || parsed.dueWindow === 'overdue'
+              ? parsed.dueWindow
+              : null;
+        if (mapped) {
+          conditions.push({
+            kind: 'condition',
+            id: `migrated-${idx}`,
+            field: 'due_date',
+            operator: 'is',
+            value: mapped,
+          });
+        }
+      }
+    }
+    if (parsed.search && parsed.search.trim()) {
+      idx += 1;
+      conditions.push({
+        kind: 'condition',
+        id: `migrated-${idx}`,
+        field: 'keyword',
+        operator: 'contains',
+        value: parsed.search.trim(),
+      });
+    }
+  } catch {
+    // Ignore malformed legacy filterJson
+  }
+
+  return {
+    id: legacy.id,
+    name: legacy.name,
+    description: legacy.description,
+    icon: 'filter',
+    color: legacy.color || '#3B82F6',
+    queryDefinition: {
+      version: 1,
+      logic: 'all',
+      conditions,
+    },
+    queryVersion: 1,
+    position: legacy.position,
+    isFavorite: legacy.isFavorite,
+    createdAt: legacy.createdAt,
+    updatedAt: legacy.updatedAt,
+    deletedAt: null,
+  };
+}
+
+export function readCustomFilters(): CustomFilter[] {
+  const storage = getLocalStorage();
+  if (!storage) {
+    return [];
+  }
+  const raw = storage.getItem(STORAGE_KEYS.CUSTOM_FILTERS);
+  if (raw === null) {
+    const legacy = readSavedFilters();
+    if (legacy.length > 0) {
+      const migrated = legacy.map(convertLegacySavedFilter);
+      writeArray(STORAGE_KEYS.CUSTOM_FILTERS, migrated);
+      return migrated;
+    }
+    return [];
+  }
+  return readArray<CustomFilter>(STORAGE_KEYS.CUSTOM_FILTERS);
+}
+
+export function writeCustomFilters(filters: CustomFilter[]): void {
+  writeArray(STORAGE_KEYS.CUSTOM_FILTERS, filters);
+}
+
+export function readStoredSearchSettings(): Partial<SearchSettings> | null {
+  const storage = getLocalStorage();
+  if (!storage) {
+    return null;
+  }
+  try {
+    const raw = storage.getItem(STORAGE_KEYS.SEARCH_SETTINGS);
+    if (!raw) {
+      return null;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Partial<SearchSettings>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredSearchSettings(settings: SearchSettings): void {
+  const storage = getLocalStorage();
+  if (!storage) {
+    return;
+  }
+  storage.setItem(STORAGE_KEYS.SEARCH_SETTINGS, JSON.stringify(settings));
 }
 
 export function readRecurrenceRules(): RecurrenceRule[] {

@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useParams, useSearchParams} from 'react-router-dom';
 import {MoreHorizontal, Pencil, Plus, Tag, Trash2} from 'lucide-react';
 import {toast} from 'sonner';
@@ -14,6 +14,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {InlineViewFilterBar} from '@/features/filters/components/InlineViewFilterBar';
+import type {FilterScopeOverride} from '@/features/filters/types/filter';
 import {LabelModal} from '@/features/labels/components/LabelModal';
 import {TaskList} from '@/features/tasks/components/TaskList';
 import type {Label} from '@/features/labels/types/label';
@@ -37,6 +39,7 @@ export function LabelsPage() {
   const [labelModalOpen, setLabelModalOpen] = useState(false);
   const [editingLabel, setEditingLabel] = useState<Label | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Label | null>(null);
+  const [viewFilterIds, setViewFilterIds] = useState<Set<string> | null>(null);
 
   useEffect(() => {
     const paramId = routeLabelId ?? searchParams.get('selected');
@@ -72,7 +75,27 @@ export function LabelsPage() {
     [labels, selectedLabelId],
   );
 
-  const selectedTasks = selectedLabel ? (tasksByLabel[selectedLabel.id] ?? []) : [];
+  const rawSelectedTasks = useMemo(
+    () => (selectedLabel ? (tasksByLabel[selectedLabel.id] ?? []) : []),
+    [selectedLabel, tasksByLabel],
+  );
+
+  const selectedTasks = useMemo(
+    () =>
+      viewFilterIds === null
+        ? rawSelectedTasks
+        : rawSelectedTasks.filter((t) => viewFilterIds.has(t.id)),
+    [rawSelectedTasks, viewFilterIds],
+  );
+
+  const scopeOverride = useMemo<FilterScopeOverride | undefined>(
+    () => (selectedLabel ? {labelId: selectedLabel.id} : undefined),
+    [selectedLabel],
+  );
+
+  const handleViewFilterChange = useCallback((ids: Set<string> | null) => {
+    setViewFilterIds(ids);
+  }, []);
 
   const handleSelectLabel = (labelId: string) => {
     setSelectedLabelId(labelId);
@@ -253,11 +276,18 @@ export function LabelsPage() {
                   </div>
                 </div>
 
+                <InlineViewFilterBar
+                  scopeOverride={scopeOverride}
+                  placeholder={`Filter #${selectedLabel.name} tasks (e.g. priority:p1, due:today)...`}
+                  onMatchedIdsChange={handleViewFilterChange}
+                />
+
                 {selectedTasks.length === 0 ? (
                   <Card>
                     <CardContent className="py-10 text-center text-xs text-content-muted">
-                      No tasks are currently tagged with &ldquo;{selectedLabel.name}&rdquo;. Assign
-                      this label from any task editor or task details panel.
+                      {rawSelectedTasks.length === 0
+                        ? `No tasks are currently tagged with "${selectedLabel.name}". Assign this label from any task editor or task details panel.`
+                        : 'No tasks match your active filter.'}
                     </CardContent>
                   </Card>
                 ) : (

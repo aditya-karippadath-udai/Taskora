@@ -10,10 +10,12 @@ import {RecurrenceDialogsHost} from '@/features/recurrence/components/Recurrence
 import {AddProjectModal} from '@/components/navigation/AddProjectModal';
 import {HelpModal} from '@/components/navigation/HelpModal';
 import {NotificationActionHost} from '@/features/reminders/components/NotificationActionHost';
+import {FilterBuilderDialog} from '@/features/filters/components/FilterBuilderDialog';
 import {useKeyboardShortcuts} from '@/hooks/useKeyboardShortcuts';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
 import {useLabelStore} from '@/features/labels/stores/labelStore';
+import {useFilterStore} from '@/features/filters/stores/filterStore';
 
 export function AppShell() {
   useKeyboardShortcuts();
@@ -22,14 +24,16 @@ export function AppShell() {
   const generateDueOccurrences = useTaskStore((state) => state.generateDueOccurrences);
   const refreshProjects = useProjectStore((state) => state.refreshProjects);
   const refreshLabels = useLabelStore((state) => state.refreshLabels);
+  const fetchFilters = useFilterStore((state) => state.fetchFilters);
 
   useEffect(() => {
     void Promise.all([
       generateDueOccurrences(true).then(() => refreshAllViews()),
       refreshProjects(),
       refreshLabels(),
+      fetchFilters(),
     ]);
-  }, [generateDueOccurrences, refreshAllViews, refreshProjects, refreshLabels]);
+  }, [generateDueOccurrences, refreshAllViews, refreshProjects, refreshLabels, fetchFilters]);
 
   useEffect(() => {
     const handleFocus = () => {
@@ -65,6 +69,7 @@ export function AppShell() {
       <DetailsPanel />
 
       <GlobalSearchModal />
+      <FilterBuilderDialog />
       <QuickAddTask />
       <TaskEditor />
       <RecurrenceDialogsHost />

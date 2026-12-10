@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import {Inbox, Plus, Sparkles} from 'lucide-react';
 import {toast} from 'sonner';
 import {PageHeader} from '@/components/common/page-header';
@@ -7,6 +7,8 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {SearchInput} from '@/components/ui/search-input';
 import {LoadingIndicator} from '@/components/ui/loading-indicator';
+import {InlineViewFilterBar} from '@/features/filters/components/InlineViewFilterBar';
+import type {FilterScopeOverride} from '@/features/filters/types/filter';
 import {TaskList} from '@/features/tasks/components/TaskList';
 import {TaskBoardView} from '@/features/tasks/components/TaskBoardView';
 import {TaskTableView} from '@/features/tasks/components/TaskTableView';
@@ -27,6 +29,7 @@ export function InboxPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('all');
   const [boardGroupMode, setBoardGroupMode] = useState<BoardGroupMode>('status');
+  const [viewFilterIds, setViewFilterIds] = useState<Set<string> | null>(null);
 
   const allTasks = useTaskStore((state) => state.allTasks);
   const inboxTasks = useTaskStore((state) => state.inboxTasks);
@@ -48,6 +51,15 @@ export function InboxPage() {
     void loadPreferences(SCOPE_KEY);
   }, [loadPreferences]);
 
+  const scopeOverride = useMemo<FilterScopeOverride>(
+    () => ({scope: 'inbox', includeCompleted: prefs.showCompleted}),
+    [prefs.showCompleted],
+  );
+
+  const handleViewFilterChange = useCallback((ids: Set<string> | null) => {
+    setViewFilterIds(ids);
+  }, []);
+
   const baseTasks = useMemo(() => {
     if (!prefs.showCompleted) {
       return inboxTasks;
@@ -56,17 +68,20 @@ export function InboxPage() {
   }, [prefs.showCompleted, inboxTasks, allTasks]);
 
   const filteredTasks = useMemo(() => {
-    const byPriority = filterTasksByPriority(baseTasks, priorityFilter);
+    let list = filterTasksByPriority(baseTasks, priorityFilter);
+    if (viewFilterIds !== null) {
+      list = list.filter((t) => viewFilterIds.has(t.id));
+    }
     const trimmed = searchQuery.trim().toLowerCase();
     if (!trimmed) {
-      return byPriority;
+      return list;
     }
-    return byPriority.filter(
+    return list.filter(
       (task) =>
         task.title.toLowerCase().includes(trimmed) ||
         (task.description ?? '').toLowerCase().includes(trimmed),
     );
-  }, [baseTasks, priorityFilter, searchQuery]);
+  }, [baseTasks, priorityFilter, viewFilterIds, searchQuery]);
 
   const handleInlineCreate = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -145,6 +160,12 @@ export function InboxPage() {
           />
         </div>
       </div>
+
+      <InlineViewFilterBar
+        scopeOverride={scopeOverride}
+        placeholder="Filter Inbox with syntax (e.g. priority:p1, due:today) or saved filter..."
+        onMatchedIdsChange={handleViewFilterChange}
+      />
 
       <TaskViewToolbar
         scopeKey={SCOPE_KEY}

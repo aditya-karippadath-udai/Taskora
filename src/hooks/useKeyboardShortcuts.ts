@@ -6,6 +6,7 @@ import {useUIStore} from '@/stores/uiStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
 import {useSelectionStore} from '@/stores/selectionStore';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
+import {useFilterStore} from '@/features/filters/stores/filterStore';
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
@@ -57,9 +58,14 @@ export function useKeyboardShortcuts(): void {
   const loadSubtasks = useTaskStore((state) => state.loadSubtasks);
   const loadTaskActivity = useTaskStore((state) => state.loadTaskActivity);
 
+  const builderOpen = useFilterStore((state) => state.builderOpen);
+  const openBuilder = useFilterStore((state) => state.openBuilder);
+  const closeBuilder = useFilterStore((state) => state.closeBuilder);
+
   useEffect(() => {
     const hasOpenModal =
       isSearchOpen ||
+      builderOpen ||
       isQuickAddOpen ||
       isTaskEditorOpen ||
       isAddProjectOpen ||
@@ -74,6 +80,11 @@ export function useKeyboardShortcuts(): void {
         if (isSearchOpen) {
           event.preventDefault();
           closeSearch();
+          return;
+        }
+        if (builderOpen) {
+          event.preventDefault();
+          closeBuilder();
           return;
         }
         if (
@@ -136,6 +147,14 @@ export function useKeyboardShortcuts(): void {
             return;
           }
         }
+        return;
+      }
+
+      if (hasPrimaryModifier && event.shiftKey && !event.altKey && key === 'f') {
+        event.preventDefault();
+        closeSearch();
+        closeAllOverlays();
+        openBuilder();
         return;
       }
 
@@ -222,5 +241,8 @@ export function useKeyboardShortcuts(): void {
     reopenTask,
     loadSubtasks,
     loadTaskActivity,
+    builderOpen,
+    openBuilder,
+    closeBuilder,
   ]);
 }

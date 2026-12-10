@@ -3,7 +3,7 @@ use rusqlite::{params, types::ToSql, Connection, OptionalExtension, Row};
 use crate::database::queries::label_queries;
 use crate::models::{Task, TaskActivity, TaskStatus, TaskViewPageResult, TaskViewQuery};
 
-const TASK_SELECT_COLUMNS: &str = "
+pub(crate) const TASK_SELECT_COLUMNS: &str = "
     t.id,
     t.title,
     t.description,
@@ -33,7 +33,7 @@ const TASK_SELECT_COLUMNS: &str = "
     (SELECT COUNT(*) FROM tasks c WHERE c.parent_task_id = t.id AND c.deleted_at IS NULL AND c.status = 'completed') AS completed_subtask_count
 ";
 
-fn map_task_row(row: &Row<'_>) -> rusqlite::Result<Task> {
+pub(crate) fn map_task_row(row: &Row<'_>) -> rusqlite::Result<Task> {
     let status_str: String = row.get(4)?;
     let is_fav_int: i64 = row.get(14)?;
     let is_arch_int: i64 = row.get(15)?;
@@ -72,11 +72,62 @@ fn map_task_row(row: &Row<'_>) -> rusqlite::Result<Task> {
     })
 }
 
-fn attach_labels(conn: &Connection, mut tasks: Vec<Task>) -> rusqlite::Result<Vec<Task>> {
-    for task in &mut tasks {
-        task.labels = label_queries::select_labels_for_task(conn, &task.id)?;
+pub(crate) fn attach_labels_batch(
+    conn: &Connection,
+    mut tasks: Vec<Task>,
+) -> rusqlite::Result<Vec<Task>> {
+    if tasks.is_empty() {
+        return Ok(tasks);
     }
+
+    let mut labels_by_task: std::collections::HashMap<String, Vec<crate::models::Label>> =
+        std::collections::HashMap::with_capacity(tasks.len());
+
+    let task_ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
+    for chunk in task_ids.chunks(400) {
+        let placeholders = (1..=chunk.len())
+            .map(|idx| format!("?{idx}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT tl.task_id, l.id, l.name, l.color, l.description, l.created_at, l.updated_at, 0 AS task_count
+             FROM task_labels tl
+             INNER JOIN labels l ON l.id = tl.label_id
+             WHERE tl.task_id IN ({placeholders})
+             ORDER BY LOWER(l.name) ASC"
+        );
+        let refs: Vec<&dyn ToSql> = chunk.iter().map(|id| id as &dyn ToSql).collect();
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(refs.as_slice(), |row| {
+            let task_id: String = row.get(0)?;
+            let label = crate::models::Label {
+                id: row.get(1)?,
+                name: row.get(2)?,
+                color: row.get(3)?,
+                description: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+                task_count: row.get(7)?,
+            };
+            Ok((task_id, label))
+        })?;
+        for row in rows {
+            let (task_id, label) = row?;
+            labels_by_task.entry(task_id).or_default().push(label);
+        }
+    }
+
+    for task in &mut tasks {
+        if let Some(labels) = labels_by_task.remove(&task.id) {
+            task.labels = labels;
+        }
+    }
+
     Ok(tasks)
+}
+
+pub(crate) fn attach_labels(conn: &Connection, tasks: Vec<Task>) -> rusqlite::Result<Vec<Task>> {
+    attach_labels_batch(conn, tasks)
 }
 
 pub fn next_position(conn: &Connection, parent_task_id: Option<&str>) -> rusqlite::Result<i32> {

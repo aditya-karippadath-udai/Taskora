@@ -2,7 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::Label;
 
-const LABEL_SELECT_COLUMNS: &str = "
+pub(crate) const LABEL_SELECT_COLUMNS: &str = "
     l.id,
     l.name,
     l.color,
@@ -20,7 +20,7 @@ const LABEL_SELECT_COLUMNS: &str = "
     ) AS task_count
 ";
 
-fn map_label_row(row: &Row<'_>) -> rusqlite::Result<Label> {
+pub(crate) fn map_label_row(row: &Row<'_>) -> rusqlite::Result<Label> {
     Ok(Label {
         id: row.get(0)?,
         name: row.get(1)?,

@@ -1,14 +1,28 @@
+pub mod filter;
 pub mod label;
 pub mod notification;
 pub mod parsed_task;
 pub mod project;
 pub mod recurrence;
 pub mod reminder;
+pub mod search;
 pub mod system;
 pub mod task;
 pub mod workspace;
 
 pub use crate::models::system::{AppRuntimeInfo, HealthCheckResponse};
+pub use filter::{
+    CreateCustomFilterInput, CustomFilter, ExecuteCustomFilterInput, FilterConditionNode,
+    FilterDefinition, FilterExecutionPage, FilterField, FilterLogic, FilterPreviewResult,
+    FilterScopeOverride, FilterValidationResult, PreviewFilterInput, ReorderCustomFiltersInput,
+    UpdateCustomFilterInput,
+};
+pub use search::{
+    DateCondition, DurationCondition, DurationOperator, ParsedSearchQuery, SearchAllResponse,
+    SearchCondition, SearchHistoryEntry, SearchLabelHit, SearchProjectHit, SearchRequest,
+    SearchSectionHit, SearchSettings, SearchSuggestionItem, SearchTaskHit, SearchTasksPage,
+    UpdateSearchSettingsInput,
+};
 pub use label::{CreateLabelInput, Label, UpdateLabelInput};
 pub use notification::{
     AutostartStatus, DesktopCapabilities, DispatchResult, MissedReminderPolicy,

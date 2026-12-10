@@ -2,7 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{Project, ProjectStatistics, ProjectViewType};
 
-const PROJECT_SELECT_COLUMNS: &str = "
+pub(crate) const PROJECT_SELECT_COLUMNS: &str = "
     p.id,
     p.name,
     p.description,
@@ -34,7 +34,7 @@ const PROJECT_SELECT_COLUMNS: &str = "
     ) AS completed_task_count
 ";
 
-fn map_project_row(row: &Row<'_>) -> rusqlite::Result<Project> {
+pub(crate) fn map_project_row(row: &Row<'_>) -> rusqlite::Result<Project> {
     let is_fav_int: i64 = row.get(5)?;
     let is_arch_int: i64 = row.get(6)?;
     let view_type_str: String = row.get(7)?;

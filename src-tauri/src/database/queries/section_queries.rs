@@ -2,7 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::Section;
 
-const SECTION_SELECT_COLUMNS: &str = "
+pub(crate) const SECTION_SELECT_COLUMNS: &str = "
     s.id,
     s.project_id,
     s.name,
@@ -20,7 +20,7 @@ const SECTION_SELECT_COLUMNS: &str = "
     ) AS task_count
 ";
 
-fn map_section_row(row: &Row<'_>) -> rusqlite::Result<Section> {
+pub(crate) fn map_section_row(row: &Row<'_>) -> rusqlite::Result<Section> {
     let is_collapsed_int: i64 = row.get(4)?;
     Ok(Section {
         id: row.get(0)?,

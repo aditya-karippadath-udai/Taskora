@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import {Layers, Plus, Sparkles} from 'lucide-react';
 import {toast} from 'sonner';
 import {PageHeader} from '@/components/common/page-header';
@@ -7,6 +7,8 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {SearchInput} from '@/components/ui/search-input';
 import {LoadingIndicator} from '@/components/ui/loading-indicator';
+import {InlineViewFilterBar} from '@/features/filters/components/InlineViewFilterBar';
+import type {FilterScopeOverride} from '@/features/filters/types/filter';
 import {TaskList} from '@/features/tasks/components/TaskList';
 import {TaskBoardView} from '@/features/tasks/components/TaskBoardView';
 import {TaskTableView} from '@/features/tasks/components/TaskTableView';
@@ -31,6 +33,7 @@ export function AnytimePage() {
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [labelFilter, setLabelFilter] = useState<string>('all');
   const [boardGroupMode, setBoardGroupMode] = useState<BoardGroupMode>('priority');
+  const [viewFilterIds, setViewFilterIds] = useState<Set<string> | null>(null);
 
   const anytimeTasks = useTaskStore((state) => state.anytimeTasks);
   const isLoading = useTaskStore((state) => state.isLoading);
@@ -51,8 +54,21 @@ export function AnytimePage() {
     void loadPreferences(SCOPE_KEY);
   }, [loadPreferences]);
 
+  const scopeOverride = useMemo<FilterScopeOverride>(
+    () => ({scope: 'anytime', includeCompleted: false}),
+    [],
+  );
+
+  const handleViewFilterChange = useCallback((ids: Set<string> | null) => {
+    setViewFilterIds(ids);
+  }, []);
+
   const filteredTasks = useMemo(() => {
     let list = filterTasksByPriority(anytimeTasks, priorityFilter);
+
+    if (viewFilterIds !== null) {
+      list = list.filter((t) => viewFilterIds.has(t.id));
+    }
 
     if (projectFilter === '__inbox__') {
       list = list.filter((t) => !t.projectId);
@@ -73,7 +89,7 @@ export function AnytimePage() {
         task.title.toLowerCase().includes(trimmed) ||
         (task.description ?? '').toLowerCase().includes(trimmed),
     );
-  }, [anytimeTasks, priorityFilter, projectFilter, labelFilter, searchQuery]);
+  }, [anytimeTasks, priorityFilter, viewFilterIds, projectFilter, labelFilter, searchQuery]);
 
   const handleInlineCreate = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -155,6 +171,12 @@ export function AnytimePage() {
           />
         </div>
       </div>
+
+      <InlineViewFilterBar
+        scopeOverride={scopeOverride}
+        placeholder="Filter Anytime tasks (e.g. duration:>1h, priority:p2, label:deep-work)..."
+        onMatchedIdsChange={handleViewFilterChange}
+      />
 
       <TaskViewToolbar
         scopeKey={SCOPE_KEY}
