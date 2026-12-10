@@ -18,7 +18,9 @@ import {
 } from '@dnd-kit/sortable';
 import {CSS} from '@dnd-kit/utilities';
 import {
+  Activity,
   Archive,
+  BarChart3,
   CalendarDays,
   CalendarRange,
   Check,
@@ -36,12 +38,14 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  PieChart,
   Plus,
   RotateCcw,
   Settings,
   SlidersHorizontal,
   Star,
   Tag,
+  Target,
   Trash2,
 } from 'lucide-react';
 import {toast} from 'sonner';
@@ -90,6 +94,13 @@ const MAIN_NAV_ITEMS: SidebarNavEntry[] = [
   {label: 'Upcoming', path: '/upcoming', icon: CalendarRange, shortcut: 'Ctrl+3'},
   {label: 'Anytime', path: '/anytime', icon: Layers, shortcut: 'Ctrl+4'},
   {label: 'Completed', path: '/completed', icon: CheckCircle2},
+];
+
+const PRODUCTIVITY_NAV_ITEMS: SidebarNavEntry[] = [
+  {label: 'Overview', path: '/productivity', icon: BarChart3},
+  {label: 'Goals', path: '/productivity/goals', icon: Target},
+  {label: 'Activity', path: '/productivity/activity', icon: Activity},
+  {label: 'Project Analytics', path: '/productivity/projects', icon: PieChart},
 ];
 
 const CUSTOMIZABLE_SECTIONS: {key: SidebarCustomSection; label: string}[] = [
@@ -474,6 +485,50 @@ export function Sidebar() {
           );
         })}
       </nav>
+
+      {/* Productivity Navigation */}
+      <div className="shrink-0 border-t border-border-subtle px-2.5 py-2">
+        {!isCollapsed && (
+          <p className="px-2.5 pb-1 text-[11px] font-semibold tracking-wide text-content-muted">
+            Productivity
+          </p>
+        )}
+        <nav className="space-y-0.5" aria-label="Productivity">
+          {PRODUCTIVITY_NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive =
+              item.path === '/productivity'
+                ? location.pathname === '/productivity'
+                : location.pathname.startsWith(item.path);
+
+            return (
+              <CollapsedTooltip key={item.path} enabled={isCollapsed} label={item.label}>
+                <NavLink
+                  to={item.path}
+                  className={cn(
+                    'group flex items-center rounded-md text-sm font-medium transition-colors duration-150 whitespace-nowrap',
+                    compactMode ? 'py-1.5' : 'py-1.5',
+                    isCollapsed ? 'justify-center px-2' : 'gap-2.5 px-2.5',
+                    isActive
+                      ? 'bg-surface-active text-accent-primary'
+                      : 'text-content-secondary hover:bg-surface-hover hover:text-content-main',
+                  )}
+                >
+                  <Icon
+                    className={cn(
+                      'h-4 w-4 shrink-0',
+                      isActive
+                        ? 'text-accent-primary'
+                        : 'text-content-secondary group-hover:text-content-main',
+                    )}
+                  />
+                  {!isCollapsed && <span className="truncate">{item.label}</span>}
+                </NavLink>
+              </CollapsedTooltip>
+            );
+          })}
+        </nav>
+      </div>
 
       {/* Scrollable Favorites, Projects, Labels & Filters Region */}
       <div className="mt-2 flex-1 overflow-y-auto px-2.5 py-2 space-y-4 border-t border-border-subtle">

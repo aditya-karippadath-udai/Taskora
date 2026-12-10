@@ -11,7 +11,11 @@ export type AppRouteId =
   | 'favorites'
   | 'filters'
   | 'search'
-  | 'settings';
+  | 'settings'
+  | 'productivity_overview'
+  | 'productivity_goals'
+  | 'productivity_activity'
+  | 'productivity_projects';
 
 export interface BreadcrumbItem {
   label: string;

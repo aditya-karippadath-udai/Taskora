@@ -1,5 +1,7 @@
 import type {CustomFilter, FilterConditionNode} from '@/features/filters/types/filter';
 import type {Label} from '@/features/labels/types/label';
+import type {ProductivitySettings} from '@/features/productivity/types/analytics';
+import type {GoalProgressHistoryEntry, ProductivityGoal} from '@/features/productivity/types/goals';
 import type {Project, ProjectTemplate, Section} from '@/features/projects/types/project';
 import type {RecurrenceRule, TaskRecurrenceLink} from '@/features/recurrence/types/recurrence';
 import type {
@@ -34,6 +36,11 @@ export const STORAGE_KEYS = {
   REMINDERS: 'taskora-web-reminders-v1',
   NOTIFICATION_HISTORY: 'taskora-web-notification-history-v1',
   NOTIFICATION_SETTINGS: 'taskora-web-notification-settings-v1',
+  PRODUCTIVITY_GOALS: 'taskora-web-productivity-goals-v1',
+  GOAL_PROGRESS_HISTORY: 'taskora-web-goal-progress-history-v1',
+  PRODUCTIVITY_SETTINGS: 'taskora-web-productivity-settings-v1',
+  STREAK_TARGET_HISTORY: 'taskora-web-streak-target-history-v1',
+  INSIGHT_DISMISSALS: 'taskora-web-insight-dismissals-v1',
 } as const;
 
 export interface TaskLabelLink {
@@ -511,6 +518,78 @@ export function writeViewPreferencesMap(map: Record<string, ViewPreferences>): v
     return;
   }
   storage.setItem(STORAGE_KEYS.VIEW_PREFERENCES, JSON.stringify(map));
+}
+
+export interface StreakTargetHistoryEntry {
+  effectiveDate: string;
+  dailyTarget: number;
+  updatedAt: string;
+}
+
+export interface InsightDismissalRecord {
+  id: string;
+  insightKey: string;
+  metricFingerprint: string;
+  dismissedAt: string;
+}
+
+export function readProductivityGoals(): ProductivityGoal[] {
+  return readArray<ProductivityGoal>(STORAGE_KEYS.PRODUCTIVITY_GOALS);
+}
+
+export function writeProductivityGoals(goals: ProductivityGoal[]): void {
+  writeArray(STORAGE_KEYS.PRODUCTIVITY_GOALS, goals);
+}
+
+export function readGoalProgressHistory(): GoalProgressHistoryEntry[] {
+  return readArray<GoalProgressHistoryEntry>(STORAGE_KEYS.GOAL_PROGRESS_HISTORY);
+}
+
+export function writeGoalProgressHistory(entries: GoalProgressHistoryEntry[]): void {
+  writeArray(STORAGE_KEYS.GOAL_PROGRESS_HISTORY, entries);
+}
+
+export function readStoredProductivitySettings(): Partial<ProductivitySettings> | null {
+  const storage = getLocalStorage();
+  if (!storage) {
+    return null;
+  }
+  try {
+    const raw = storage.getItem(STORAGE_KEYS.PRODUCTIVITY_SETTINGS);
+    if (!raw) {
+      return null;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Partial<ProductivitySettings>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredProductivitySettings(settings: ProductivitySettings): void {
+  const storage = getLocalStorage();
+  if (!storage) {
+    return;
+  }
+  storage.setItem(STORAGE_KEYS.PRODUCTIVITY_SETTINGS, JSON.stringify(settings));
+}
+
+export function readStreakTargetHistory(): StreakTargetHistoryEntry[] {
+  return readArray<StreakTargetHistoryEntry>(STORAGE_KEYS.STREAK_TARGET_HISTORY);
+}
+
+export function writeStreakTargetHistory(entries: StreakTargetHistoryEntry[]): void {
+  writeArray(STORAGE_KEYS.STREAK_TARGET_HISTORY, entries);
+}
+
+export function readInsightDismissals(): InsightDismissalRecord[] {
+  return readArray<InsightDismissalRecord>(STORAGE_KEYS.INSIGHT_DISMISSALS);
+}
+
+export function writeInsightDismissals(entries: InsightDismissalRecord[]): void {
+  writeArray(STORAGE_KEYS.INSIGHT_DISMISSALS, entries);
 }
 
 export function hydrateLabel(label: Label, tasks: Task[], links: TaskLabelLink[]): Label {

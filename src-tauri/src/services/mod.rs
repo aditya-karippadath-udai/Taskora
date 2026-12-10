@@ -1,11 +1,15 @@
+pub mod analytics;
 pub mod desktop;
 pub mod filters;
+pub mod goals;
+pub mod insights;
 pub mod label_service;
 pub mod natural_language;
 pub mod project_service;
 pub mod recurrence;
 pub mod reminders;
 pub mod search;
+pub mod streaks;
 pub mod system_service;
 pub mod task_service;
 pub mod workspace_service;

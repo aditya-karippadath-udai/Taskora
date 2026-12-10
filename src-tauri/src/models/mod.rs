@@ -1,4 +1,8 @@
+pub mod analytics;
 pub mod filter;
+pub mod goal;
+pub mod goal_history;
+pub mod insight;
 pub mod label;
 pub mod notification;
 pub mod parsed_task;
@@ -11,12 +15,29 @@ pub mod task;
 pub mod workspace;
 
 pub use crate::models::system::{AppRuntimeInfo, HealthCheckResponse};
+pub use analytics::{
+    ActivityHistoryEntry, ActivityHistoryPage, ActivityHistoryQuery, AnalyticsDateRangeQuery,
+    CompletionHeatmapResponse, CompletionTrendPoint, CompletionTrendsResponse,
+    EstimatedWorkloadBucket, EstimatedWorkloadResponse, HeatmapDayCell, PeriodComparisonDelta,
+    PriorityBucketMetric, PriorityDistributionResponse, ProductivityOverview,
+    ProductivitySettings, ProjectAnalyticsDetail, ProjectAnalyticsItem, SchedulingInsightsResponse,
+    SectionProgressMetric, TaskCreationCompletionStats, UpdateProductivitySettingsInput,
+    WeekdayCompletionMetric,
+};
 pub use filter::{
     CreateCustomFilterInput, CustomFilter, ExecuteCustomFilterInput, FilterConditionNode,
     FilterDefinition, FilterExecutionPage, FilterField, FilterLogic, FilterPreviewResult,
     FilterScopeOverride, FilterValidationResult, PreviewFilterInput, ReorderCustomFiltersInput,
     UpdateCustomFilterInput,
 };
+pub use goal::{
+    CreateGoalInput, GoalMetricType, GoalStatus, GoalType, GoalWithProgress, ProductivityGoal,
+    UpdateGoalInput,
+};
+pub use goal_history::{
+    GoalProgressHistoryEntry, StreakDayStatus, StreakHistoryResponse, StreakPeriodSummary,
+};
+pub use insight::{InsightSeverity, ProductivityInsight};
 pub use search::{
     DateCondition, DurationCondition, DurationOperator, ParsedSearchQuery, SearchAllResponse,
     SearchCondition, SearchHistoryEntry, SearchLabelHit, SearchProjectHit, SearchRequest,

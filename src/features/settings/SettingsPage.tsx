@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import {useSearchParams} from 'react-router-dom';
 import {toast} from 'sonner';
 import {
+  BarChart3,
   Bell,
   Database,
   Info,
@@ -32,6 +33,7 @@ import {
 import {NotificationSettings} from '@/features/settings/components/NotificationSettings';
 import {ReminderSettings} from '@/features/settings/components/ReminderSettings';
 import {SearchFilterSettings} from '@/features/settings/components/SearchFilterSettings';
+import {ProductivitySettings} from '@/features/settings/components/ProductivitySettings';
 import {desktopService} from '@/features/reminders/services/desktopService';
 import {useReminderStore} from '@/features/reminders/stores/reminderStore';
 import type {NotificationCloseBehavior} from '@/features/reminders/types/notification';
@@ -43,13 +45,15 @@ import type {ThemeMode} from '@/types/theme';
 import {APP_IDENTIFIER, APP_NAME, APP_PHASE, APP_VERSION} from '@/utils/constants';
 import {cn} from '@/utils/cn';
 
-type SettingsTab = 'appearance' | 'general' | 'notifications' | 'search' | 'data' | 'about';
+type SettingsTab =
+  'appearance' | 'general' | 'notifications' | 'search' | 'productivity' | 'data' | 'about';
 
 const VALID_TABS: SettingsTab[] = [
   'appearance',
   'general',
   'notifications',
   'search',
+  'productivity',
   'data',
   'about',
 ];
@@ -230,6 +234,10 @@ export function SettingsPage() {
           <TabsTrigger value="search" className="gap-1.5">
             <Search className="h-3.5 w-3.5" />
             Search & Filters
+          </TabsTrigger>
+          <TabsTrigger value="productivity" className="gap-1.5">
+            <BarChart3 className="h-3.5 w-3.5" />
+            Productivity
           </TabsTrigger>
           <TabsTrigger value="data" className="gap-1.5">
             <Database className="h-3.5 w-3.5" />
@@ -508,6 +516,11 @@ export function SettingsPage() {
         {/* Search & Filters */}
         <TabsContent value="search" className="space-y-6">
           <SearchFilterSettings />
+        </TabsContent>
+
+        {/* Productivity & Goals */}
+        <TabsContent value="productivity" className="space-y-6">
+          <ProductivitySettings />
         </TabsContent>
 
         {/* Data & Storage */}

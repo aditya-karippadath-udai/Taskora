@@ -101,6 +101,19 @@ Taskora is a standalone, local-first desktop productivity and task management wo
   - **Custom Filter Builder (`Ctrl+Shift+F`)** with nested `AND`/`OR` condition groups across all 13 fields, live preview, custom icons/colors, soft-delete/restore (without deleting tasks), and duplicate/reorder/favorite controls in **Filters (`/filters`)**, **Sidebar**, and **Favorites**.
   - **Inline View Filtering (`InlineViewFilterBar`)** integrated across **Inbox**, **Today**, **Upcoming**, **Anytime**, **Completed**, **Projects**, **Labels**, and **Favorites**, plus a dedicated **Search & Filters** tab in **Settings**.
 
+### Phase 9: Productivity Analytics & Goals
+- **SQLite Migration v8 (`src-tauri/src/database/migrations.rs`)**:
+  - Added `productivity_goals`, `goal_progress_history` (closed-period snapshot preservation), `productivity_settings` (week start, rollover hour, default chart/range, subtask & archive counting policies, daily streak target & working-days schedule), `streak_target_history`, and `insight_dismissals`, plus completion/project/activity performance indexes.
+- **Rust Analytics, Goals, Streaks & Insights Engines (`src-tauri/src/services/analytics/`, `goals/`, `streaks/`, `insights/`) & Web Parity (`src/features/productivity/services/webAnalyticsStorage.ts`)**:
+  - **Completion & Velocity Metrics**: Uses completion timestamps (`completed_at`, never `updated_at`) converted to local calendar dates, suppresses prior-period deltas when baseline history is insufficient, supports `7d` / `30d` / `90d` / `6m` / `12m` / `custom` ranges with auto/daily/weekly/monthly aggregation and 7-day rolling averages, GitHub-style daily completion heatmaps (`3m` / `12m` / year), Created vs Completed backlog balance, P1–P4 priority breakdown, on-time vs late scheduling insights, and open estimated workload (explicitly derived from task `estimatedDuration` only—no timers or actual time tracking).
+  - **Accuracy & Non-Double-Counting Policies**: Excludes recurring templates while counting completed individual occurrences; enforces non-double-counting subtask policy (top-level tasks only when `countSubtasksInGoals` is off, leaf tasks only when on); reflects reopened and soft-deleted/restored tasks immediately.
+  - **Goals & Preserved Snapshots**: Supports `daily`, `weekly`, `monthly`, `project`, and `completion_rate` goals plus 7 one-click templates (`Daily 5 Tasks`, `Daily 10 Tasks`, `Weekly 30 Tasks`, `Weekly 50 Tasks`, `Monthly 100 Tasks`, `Complete a Project`, `Maintain 80% Completion Rate`), live active periods (never marked missed early), and preserved historical snapshots when goals are edited later.
+  - **DST-Safe Streaks & Deterministic Insights**: Evaluates daily streaks from the earliest Taskora activity date without breaking yesterday's streak while today is in progress, stores target changes in `streak_target_history` so past streaks are never rewritten, and generates threshold-gated deterministic insights with dismiss/restore controls.
+- **Tauri Backend Commands (`src-tauri/src/commands/analytics.rs`, `goals.rs`, `streaks.rs`, `insights.rs`)**:
+  - Exposes 30 commands for overview metrics, completion trends, heatmaps, task balance, priority distribution, scheduling insights, estimated workload, project analytics/comparison/details, paginated activity history, settings, goal CRUD/history/pause/resume/duplicate/reset, streak history, and deterministic insights.
+- **UI Integration**:
+  - Added **Productivity** navigation group (**Overview** `/productivity`, **Goals** `/productivity/goals`, **Activity** `/productivity/activity`, **Project Analytics** `/productivity/projects`), embeddable `ProjectAnalyticsSection` in **Project Details**, and the **Productivity** settings tab.
+
 ---
 
 ## Development & Test Commands

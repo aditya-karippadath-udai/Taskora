@@ -14,6 +14,10 @@ import {FavoritesPage} from '@/features/favorites/FavoritesPage';
 import {FiltersPage} from '@/features/filters/FiltersPage';
 import {SearchPage} from '@/features/search/SearchPage';
 import {SettingsPage} from '@/features/settings/SettingsPage';
+import {ProductivityOverviewPage} from '@/features/productivity/pages/ProductivityOverviewPage';
+import {ProductivityGoalsPage} from '@/features/productivity/pages/ProductivityGoalsPage';
+import {ProductivityActivityPage} from '@/features/productivity/pages/ProductivityActivityPage';
+import {ProductivityProjectsPage} from '@/features/productivity/pages/ProductivityProjectsPage';
 import {useNavigationStore} from '@/stores/navigationStore';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
 import type {AppRouteId, BreadcrumbItem} from '@/types/navigation';
@@ -85,6 +89,26 @@ const ROUTE_META_MAP: Record<string, RouteMeta> = {
     title: 'Settings',
     breadcrumbs: [{label: 'Taskora', path: '/'}, {label: 'Settings'}],
   },
+  '/productivity': {
+    id: 'productivity_overview',
+    title: 'Productivity Overview',
+    breadcrumbs: [{label: 'Productivity'}, {label: 'Overview'}],
+  },
+  '/productivity/goals': {
+    id: 'productivity_goals',
+    title: 'Productivity Goals',
+    breadcrumbs: [{label: 'Productivity', path: '/productivity'}, {label: 'Goals'}],
+  },
+  '/productivity/activity': {
+    id: 'productivity_activity',
+    title: 'Activity & History',
+    breadcrumbs: [{label: 'Productivity', path: '/productivity'}, {label: 'Activity'}],
+  },
+  '/productivity/projects': {
+    id: 'productivity_projects',
+    title: 'Project Analytics',
+    breadcrumbs: [{label: 'Productivity', path: '/productivity'}, {label: 'Projects'}],
+  },
 };
 
 function NavigationSync() {
@@ -148,6 +172,10 @@ export function AppRouter() {
           <Route path="/filters/:filterId" element={<FiltersPage />} />
           <Route path="/search" element={<SearchPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/productivity" element={<ProductivityOverviewPage />} />
+          <Route path="/productivity/goals" element={<ProductivityGoalsPage />} />
+          <Route path="/productivity/activity" element={<ProductivityActivityPage />} />
+          <Route path="/productivity/projects" element={<ProductivityProjectsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

@@ -1,6 +1,9 @@
+pub mod analytics;
 pub mod app_info;
 pub mod filters;
+pub mod goals;
 pub mod health;
+pub mod insights;
 pub mod label_commands;
 pub mod natural_language;
 pub mod notifications;
@@ -9,6 +12,7 @@ pub mod recurrence;
 pub mod reminders;
 pub mod search;
 pub mod section_commands;
+pub mod streaks;
 pub mod task_commands;
 pub mod template_commands;
 pub mod tray;

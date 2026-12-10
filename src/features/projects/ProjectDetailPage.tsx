@@ -38,6 +38,7 @@ import {ProjectBoardView} from '@/features/projects/components/ProjectBoardView'
 import {ProjectTableView} from '@/features/projects/components/ProjectTableView';
 import {DeleteProjectDialog} from '@/features/projects/components/DeleteProjectDialog';
 import {SaveTemplateDialog} from '@/features/projects/components/SaveTemplateDialog';
+import {ProjectAnalyticsSection} from '@/features/productivity/components/ProjectAnalyticsSection';
 import {BulkActionToolbar} from '@/features/tasks/components/BulkActionToolbar';
 import {PageCustomizationPopover} from '@/features/tasks/components/PageCustomizationPopover';
 import type {
@@ -465,6 +466,8 @@ export function ProjectDetailPage() {
           />
         </div>
       </section>
+
+      <ProjectAnalyticsSection projectId={project.id} projectColor={project.color} />
 
       {/* Filter & Display Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">

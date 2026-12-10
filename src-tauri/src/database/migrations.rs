@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use super::connection::DatabaseError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 6;
+pub const CURRENT_SCHEMA_VERSION: u32 = 8;
 
 pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
     conn.execute_batch(
@@ -618,6 +618,102 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
             )?;
         }
 
+        tx.commit()?;
+    }
+
+    if current_version < 8 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS productivity_goals (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT,
+                goal_type TEXT NOT NULL CHECK (goal_type IN ('daily', 'weekly', 'monthly', 'project', 'completion_rate')),
+                metric_type TEXT NOT NULL CHECK (metric_type IN ('tasks_completed', 'tasks_created', 'project_completion', 'completion_rate')),
+                target_value REAL NOT NULL CHECK (target_value > 0),
+                project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+                start_date TEXT NOT NULL,
+                end_date TEXT,
+                is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+                is_paused INTEGER NOT NULL DEFAULT 0 CHECK (is_paused IN (0, 1)),
+                position INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                deleted_at TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_productivity_goals_active
+                ON productivity_goals(deleted_at, is_active, is_paused, position);
+            CREATE INDEX IF NOT EXISTS idx_productivity_goals_project
+                ON productivity_goals(project_id, deleted_at);
+
+            CREATE TABLE IF NOT EXISTS goal_progress_history (
+                id TEXT PRIMARY KEY NOT NULL,
+                goal_id TEXT NOT NULL REFERENCES productivity_goals(id) ON DELETE CASCADE,
+                period_start TEXT NOT NULL,
+                period_end TEXT NOT NULL,
+                actual_value REAL NOT NULL DEFAULT 0,
+                target_value REAL NOT NULL,
+                completion_percentage REAL NOT NULL DEFAULT 0,
+                is_completed INTEGER NOT NULL DEFAULT 0 CHECK (is_completed IN (0, 1)),
+                calculated_at TEXT NOT NULL,
+                UNIQUE(goal_id, period_start, period_end)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_goal_progress_history_goal_period
+                ON goal_progress_history(goal_id, period_start DESC, period_end DESC);
+
+            CREATE TABLE IF NOT EXISTS productivity_settings (
+                id TEXT PRIMARY KEY NOT NULL,
+                first_day_of_week INTEGER NOT NULL DEFAULT 1 CHECK (first_day_of_week BETWEEN 1 AND 7),
+                daily_reset_time TEXT NOT NULL DEFAULT '00:00',
+                default_date_range TEXT NOT NULL DEFAULT '30d' CHECK (default_date_range IN ('7d', '30d', '90d', '6m', '12m')),
+                preferred_chart_type TEXT NOT NULL DEFAULT 'bar' CHECK (preferred_chart_type IN ('bar', 'line', 'area')),
+                count_subtasks_in_goals INTEGER NOT NULL DEFAULT 0 CHECK (count_subtasks_in_goals IN (0, 1)),
+                include_archived_projects INTEGER NOT NULL DEFAULT 0 CHECK (include_archived_projects IN (0, 1)),
+                exclude_deleted_tasks INTEGER NOT NULL DEFAULT 1 CHECK (exclude_deleted_tasks IN (0, 1)),
+                streak_daily_target INTEGER NOT NULL DEFAULT 1 CHECK (streak_daily_target >= 1),
+                streak_count_non_working_days INTEGER NOT NULL DEFAULT 1 CHECK (streak_count_non_working_days IN (0, 1)),
+                streak_working_days_json TEXT NOT NULL DEFAULT '[1,2,3,4,5]',
+                updated_at TEXT NOT NULL
+            );
+
+            INSERT OR IGNORE INTO productivity_settings (id, updated_at)
+            VALUES ('default', datetime('now'));
+
+            CREATE TABLE IF NOT EXISTS streak_target_history (
+                effective_date TEXT PRIMARY KEY NOT NULL,
+                daily_target INTEGER NOT NULL CHECK (daily_target >= 1),
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS insight_dismissals (
+                id TEXT PRIMARY KEY NOT NULL,
+                insight_key TEXT NOT NULL UNIQUE,
+                metric_fingerprint TEXT NOT NULL,
+                dismissed_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_insight_dismissals_key
+                ON insight_dismissals(insight_key);
+
+            CREATE INDEX IF NOT EXISTS idx_tasks_completed_deleted
+                ON tasks(completed_at, deleted_at);
+            CREATE INDEX IF NOT EXISTS idx_tasks_project_status_deleted
+                ON tasks(project_id, status, deleted_at);
+            CREATE INDEX IF NOT EXISTS idx_tasks_parent_status_deleted
+                ON tasks(parent_task_id, status, deleted_at);
+            CREATE INDEX IF NOT EXISTS idx_task_activity_event_timestamp
+                ON task_activity(event_type, timestamp DESC);
+
+            INSERT OR REPLACE INTO _foundation_meta (key, value)
+            VALUES ('schema_version', '8');
+
+            INSERT OR IGNORE INTO _schema_migrations (version, name, applied_at)
+            VALUES (8, 'phase_9_productivity_analytics_and_goals', datetime('now'));
+            ",
+        )?;
         tx.commit()?;
     }
 
