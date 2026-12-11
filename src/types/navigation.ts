@@ -15,7 +15,10 @@ export type AppRouteId =
   | 'productivity_overview'
   | 'productivity_goals'
   | 'productivity_activity'
-  | 'productivity_projects';
+  | 'productivity_projects'
+  | 'data_management'
+  | 'data_import'
+  | 'data_export';
 
 export interface BreadcrumbItem {
   label: string;

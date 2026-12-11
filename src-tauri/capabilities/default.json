@@ -11,6 +11,7 @@
     "core:window:allow-unminimize",
     "window-state:default",
     "notification:default",
-    "autostart:default"
+    "autostart:default",
+    "dialog:default"
   ]
 }

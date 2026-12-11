@@ -28,6 +28,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Database,
   Eye,
   FolderKanban,
   GripVertical,
@@ -936,6 +937,23 @@ export function Sidebar() {
 
       {/* Bottom Footer Actions */}
       <div className="shrink-0 border-t border-border-subtle p-2.5 space-y-0.5">
+        <CollapsedTooltip enabled={isCollapsed} label="Backup, Import & Export">
+          <NavLink
+            to="/data-management"
+            className={cn(
+              'flex items-center rounded-md text-sm font-medium transition-colors whitespace-nowrap',
+              compactMode ? 'py-1.5' : 'py-2',
+              isCollapsed ? 'justify-center px-2' : 'gap-2.5 px-2.5',
+              location.pathname.startsWith('/data-management')
+                ? 'bg-surface-active text-accent-primary'
+                : 'text-content-secondary hover:bg-surface-hover hover:text-content-main',
+            )}
+          >
+            <Database className="h-4 w-4 shrink-0" />
+            {!isCollapsed && <span>Backup &amp; Data</span>}
+          </NavLink>
+        </CollapsedTooltip>
+
         <CollapsedTooltip enabled={isCollapsed} label="Settings" shortcut="Ctrl+,">
           <NavLink
             to="/settings"

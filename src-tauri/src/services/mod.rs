@@ -1,13 +1,17 @@
 pub mod analytics;
+pub mod backup;
 pub mod desktop;
+pub mod export;
 pub mod filters;
 pub mod goals;
+pub mod import;
 pub mod insights;
 pub mod label_service;
 pub mod natural_language;
 pub mod project_service;
 pub mod recurrence;
 pub mod reminders;
+pub mod restore;
 pub mod search;
 pub mod streaks;
 pub mod system_service;

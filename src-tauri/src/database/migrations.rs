@@ -1,8 +1,12 @@
+use chrono::Utc;
+use rusqlite::backup::Backup;
 use rusqlite::Connection;
+use std::fs;
+use std::path::PathBuf;
 
 use super::connection::DatabaseError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 8;
+pub const CURRENT_SCHEMA_VERSION: u32 = 9;
 
 pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
     conn.execute_batch(
@@ -26,6 +30,29 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
             |row| row.get(0),
         )
         .unwrap_or(0);
+
+    // Automatically create a consistent pre-migration SQLite snapshot when upgrading an existing file-backed database
+    if current_version > 0 && current_version < CURRENT_SCHEMA_VERSION {
+        if let Some(raw_path) = conn.path() {
+            if !raw_path.is_empty() && raw_path != ":memory:" {
+                let db_path = PathBuf::from(raw_path);
+                if let Some(parent) = db_path.parent() {
+                    let backup_dir = parent.join("backups");
+                    if fs::create_dir_all(&backup_dir).is_ok() {
+                        let ts = Utc::now().format("%Y%m%dT%H%M%SZ");
+                        let safety_path = backup_dir.join(format!(
+                            "safety-pre-migration-v{current_version}-{ts}.sqlite"
+                        ));
+                        if let Ok(mut dst) = Connection::open(&safety_path) {
+                            if let Ok(backup) = Backup::new(conn, &mut dst) {
+                                let _ = backup.run_to_completion(256, std::time::Duration::from_millis(2), None);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     if current_version < 1 {
         let tx = conn.transaction()?;
@@ -712,6 +739,83 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
 
             INSERT OR IGNORE INTO _schema_migrations (version, name, applied_at)
             VALUES (8, 'phase_9_productivity_analytics_and_goals', datetime('now'));
+            ",
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 9 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS backup_settings (
+                id TEXT PRIMARY KEY NOT NULL,
+                auto_backup_enabled INTEGER NOT NULL DEFAULT 0 CHECK (auto_backup_enabled IN (0, 1)),
+                frequency TEXT NOT NULL DEFAULT 'weekly' CHECK (frequency IN ('daily', 'weekly', 'monthly')),
+                preferred_time TEXT NOT NULL DEFAULT '02:00',
+                destination_dir TEXT,
+                retention_policy TEXT NOT NULL DEFAULT 'keep_10' CHECK (retention_policy IN ('keep_5', 'keep_10', 'keep_20', 'keep_30', 'keep_all')),
+                backup_before_migration INTEGER NOT NULL DEFAULT 1 CHECK (backup_before_migration IN (0, 1)),
+                backup_before_update INTEGER NOT NULL DEFAULT 1 CHECK (backup_before_update IN (0, 1)),
+                include_attachments INTEGER NOT NULL DEFAULT 1 CHECK (include_attachments IN (0, 1)),
+                last_backup_at TEXT,
+                last_backup_status TEXT,
+                last_backup_error TEXT,
+                next_scheduled_backup_at TEXT,
+                updated_at TEXT NOT NULL
+            );
+
+            INSERT OR IGNORE INTO backup_settings (id, updated_at)
+            VALUES ('default', datetime('now'));
+
+            CREATE TABLE IF NOT EXISTS backup_history (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                backup_type TEXT NOT NULL CHECK (backup_type IN ('full', 'database', 'safety', 'automatic')),
+                is_encrypted INTEGER NOT NULL DEFAULT 0 CHECK (is_encrypted IN (0, 1)),
+                size_bytes INTEGER NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
+                schema_version INTEGER NOT NULL,
+                app_version TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'completed' CHECK (status IN ('completed', 'failed', 'validated', 'corrupted')),
+                checksum_sha256 TEXT NOT NULL,
+                notes TEXT,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_backup_history_created
+                ON backup_history(created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS import_history (
+                id TEXT PRIMARY KEY NOT NULL,
+                source_format TEXT NOT NULL CHECK (source_format IN ('taskora_json', 'csv', 'todoist_csv', 'ical')),
+                source_filename TEXT NOT NULL,
+                total_records INTEGER NOT NULL DEFAULT 0,
+                imported_count INTEGER NOT NULL DEFAULT 0,
+                updated_count INTEGER NOT NULL DEFAULT 0,
+                skipped_count INTEGER NOT NULL DEFAULT 0,
+                failed_count INTEGER NOT NULL DEFAULT 0,
+                duplicate_strategy TEXT NOT NULL,
+                warnings_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_import_history_created
+                ON import_history(created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS app_preferences (
+                key TEXT PRIMARY KEY NOT NULL,
+                value_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            INSERT OR REPLACE INTO _foundation_meta (key, value)
+            VALUES ('schema_version', '9');
+
+            INSERT OR IGNORE INTO _schema_migrations (version, name, applied_at)
+            VALUES (9, 'phase_10_backup_import_export', datetime('now'));
             ",
         )?;
         tx.commit()?;

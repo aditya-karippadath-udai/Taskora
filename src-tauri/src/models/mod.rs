@@ -1,7 +1,11 @@
 pub mod analytics;
+pub mod backup;
+pub mod backup_manifest;
+pub mod export;
 pub mod filter;
 pub mod goal;
 pub mod goal_history;
+pub mod import;
 pub mod insight;
 pub mod label;
 pub mod notification;
@@ -15,6 +19,22 @@ pub mod task;
 pub mod workspace;
 
 pub use crate::models::system::{AppRuntimeInfo, HealthCheckResponse};
+pub use backup::{
+    BackupCompatibility, BackupDiagnosticsInfo, BackupFrequency, BackupInspection,
+    BackupProgressEvent, BackupRecord, BackupRetentionPolicy, BackupSettings, BackupStatus,
+    BackupSummaryCounts, CleanupBackupsResult, CreateBackupInput, RestoreBackupInput,
+    RestoreResult, UpdateBackupSettingsInput,
+};
+pub use backup_manifest::{BackupFormatManifest, BackupType};
+pub use export::{
+    ExportCalendarRequest, ExportFormat, ExportPreviewResult, ExportProjectsRequest, ExportResult,
+    ExportScope, ExportTasksRequest,
+};
+pub use import::{
+    CsvColumnMapping, DuplicateAction, DuplicateOverride, DuplicateStrategy, ExecuteImportInput,
+    ImportFieldTarget, ImportFormat, ImportHistoryItem, ImportPreviewResponse, ImportPreviewRow,
+    ImportResult, ParseImportFileInput,
+};
 pub use analytics::{
     ActivityHistoryEntry, ActivityHistoryPage, ActivityHistoryQuery, AnalyticsDateRangeQuery,
     CompletionHeatmapResponse, CompletionTrendPoint, CompletionTrendsResponse,

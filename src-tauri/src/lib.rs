@@ -6,6 +6,7 @@ pub mod utils;
 
 use database::DatabaseState;
 use models::NotificationCloseBehavior;
+use services::backup::backup_scheduler;
 use services::desktop::tray::{self, AppTrayState};
 use services::reminders::{reminder_manager, scheduler};
 use tauri::{Manager, WindowEvent};
@@ -19,6 +20,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
@@ -41,6 +43,10 @@ pub fn run() {
 
             let scheduler_handle = scheduler::start_centralized_scheduler(app.handle().clone());
             app.manage(scheduler_handle);
+
+            let backup_scheduler_handle =
+                backup_scheduler::start_backup_scheduler(app.handle().clone());
+            app.manage(backup_scheduler_handle);
 
             Ok(())
         })
@@ -235,6 +241,34 @@ pub fn run() {
             commands::insights::get_productivity_insights,
             commands::insights::dismiss_productivity_insight,
             commands::insights::reset_dismissed_insights,
+            commands::backup::create_backup,
+            commands::backup::list_backups,
+            commands::backup::inspect_backup,
+            commands::backup::verify_backup,
+            commands::backup::delete_backup,
+            commands::backup::get_backup_settings,
+            commands::backup::update_backup_settings,
+            commands::backup::run_scheduled_backup_now,
+            commands::backup::cleanup_old_backups,
+            commands::backup::get_backup_diagnostics,
+            commands::backup::sync_app_preferences,
+            commands::backup::pick_backup_file,
+            commands::backup::pick_backup_directory,
+            commands::backup::open_backup_folder,
+            commands::restore::validate_restore_backup,
+            commands::restore::get_restore_preview,
+            commands::restore::restore_backup,
+            commands::export::export_tasks,
+            commands::export::export_projects,
+            commands::export::export_all_data,
+            commands::export::export_calendar,
+            commands::export::get_export_preview,
+            commands::export::pick_export_save_path,
+            commands::import::detect_import_format,
+            commands::import::preview_import,
+            commands::import::execute_import,
+            commands::import::list_import_history,
+            commands::import::pick_import_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Taskora desktop application");

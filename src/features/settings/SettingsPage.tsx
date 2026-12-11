@@ -34,6 +34,9 @@ import {NotificationSettings} from '@/features/settings/components/NotificationS
 import {ReminderSettings} from '@/features/settings/components/ReminderSettings';
 import {SearchFilterSettings} from '@/features/settings/components/SearchFilterSettings';
 import {ProductivitySettings} from '@/features/settings/components/ProductivitySettings';
+import {BackupRestorePage} from '@/features/data-management/pages/BackupRestorePage';
+import {ImportPage} from '@/features/data-management/pages/ImportPage';
+import {ExportPage} from '@/features/data-management/pages/ExportPage';
 import {desktopService} from '@/features/reminders/services/desktopService';
 import {useReminderStore} from '@/features/reminders/stores/reminderStore';
 import type {NotificationCloseBehavior} from '@/features/reminders/types/notification';
@@ -525,87 +528,88 @@ export function SettingsPage() {
 
         {/* Data & Storage */}
         <TabsContent value="data" className="space-y-6">
-          <Card>
-            <CardHeader className="flex flex-row items-start justify-between gap-4">
-              <div>
-                <CardTitle>Local SQLite Database Foundation</CardTitle>
-                <CardDescription>
-                  Status returned from the Rust backend health check and OS-specific data directory
-                  resolver.
-                </CardDescription>
-              </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void refreshHealth()}
-                disabled={isHealthLoading}
-              >
-                <RefreshCw className={cn('h-3.5 w-3.5', isHealthLoading && 'animate-spin')} />
-                Refresh Diagnostics
-              </Button>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {isHealthLoading ? (
-                <LoadingIndicator label="Checking backend status..." />
-              ) : healthError ? (
-                <div className="rounded-lg border border-status-danger/30 bg-status-danger-subtle p-4 text-sm text-status-danger">
-                  {healthError}
-                </div>
-              ) : (
-                health && (
-                  <div className="divide-y divide-border-subtle rounded-lg border border-border-default bg-surface-secondary/40">
-                    <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
-                      <span className="text-content-secondary">Runtime Environment</span>
-                      <span className="font-medium text-content-main">{health.platform}</span>
-                    </div>
-                    <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
-                      <span className="text-content-secondary">SQLite Connection</span>
-                      <Badge variant={health.sqliteInitialized ? 'success' : 'neutral'}>
-                        {health.sqliteInitialized ? 'Initialized' : 'Desktop Runtime Only'}
-                      </Badge>
-                    </div>
-                    <div className="flex flex-col gap-1 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-                      <span className="text-content-secondary shrink-0">Database Location</span>
-                      <span className="font-mono text-xs text-content-main break-all sm:text-right">
-                        {health.databasePath}
-                      </span>
-                    </div>
-                    <div className="px-4 py-3 text-xs leading-relaxed text-content-secondary">
-                      {health.message}
-                    </div>
-                  </div>
-                )
-              )}
-            </CardContent>
-          </Card>
+          <Tabs defaultValue="backup">
+            <TabsList>
+              <TabsTrigger value="backup">Backup &amp; Restore</TabsTrigger>
+              <TabsTrigger value="import">Import</TabsTrigger>
+              <TabsTrigger value="export">Export</TabsTrigger>
+              <TabsTrigger value="diagnostics">Diagnostics</TabsTrigger>
+            </TabsList>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Backup & Export</CardTitle>
-              <CardDescription>
-                Automated database snapshots and portable JSON/CSV exports arrive after task schemas
-                are introduced in Phase 2.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="divide-y divide-border-subtle pt-0">
-              <SettingRow
-                title="Automatic Local Backups"
-                description="Periodically archive SQLite snapshots inside the application data folder."
-                statusText="Not implemented · Planned for Phase 2"
-                control={<Switch disabled checked={false} aria-label="Automatic Local Backups" />}
-              />
-              <SettingRow
-                title="Export Workspace Data"
-                description="Generate a portable backup of tasks, projects, and labels."
-                statusText="Not implemented · Planned for Phase 2"
-                control={
-                  <Button variant="secondary" size="sm" disabled>
-                    Export (Phase 2)
+            <TabsContent value="backup" className="pt-4">
+              <BackupRestorePage embedded />
+            </TabsContent>
+
+            <TabsContent value="import" className="pt-4">
+              <ImportPage embedded />
+            </TabsContent>
+
+            <TabsContent value="export" className="pt-4">
+              <ExportPage embedded />
+            </TabsContent>
+
+            <TabsContent value="diagnostics" className="pt-4 space-y-6">
+              <Card>
+                <CardHeader className="flex flex-row items-start justify-between gap-4">
+                  <div>
+                    <CardTitle>Local SQLite Database Foundation</CardTitle>
+                    <CardDescription>
+                      Status returned from the Rust backend health check and OS-specific data
+                      directory resolver.
+                    </CardDescription>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void refreshHealth()}
+                    disabled={isHealthLoading}
+                  >
+                    <RefreshCw className={cn('h-3.5 w-3.5', isHealthLoading && 'animate-spin')} />
+                    Refresh Diagnostics
                   </Button>
-                }
-              />
-            </CardContent>
-          </Card>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {isHealthLoading ? (
+                    <LoadingIndicator label="Checking backend status..." />
+                  ) : healthError ? (
+                    <div className="rounded-lg border border-status-danger/30 bg-status-danger-subtle p-4 text-sm text-status-danger">
+                      {healthError}
+                    </div>
+                  ) : (
+                    health && (
+                      <div className="divide-y divide-border-subtle rounded-lg border border-border-default bg-surface-secondary/40">
+                        <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
+                          <span className="text-content-secondary">Runtime Environment</span>
+                          <span className="font-medium text-content-main">{health.platform}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
+                          <span className="text-content-secondary">SQLite Connection</span>
+                          <Badge variant={health.sqliteInitialized ? 'success' : 'neutral'}>
+                            {health.sqliteInitialized ? 'Initialized' : 'Desktop Runtime Only'}
+                          </Badge>
+                        </div>
+                        <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
+                          <span className="text-content-secondary">Schema Version</span>
+                          <span className="font-mono text-xs text-content-main tabular-nums">
+                            v{health.schemaVersion || 9}
+                          </span>
+                        </div>
+                        <div className="flex flex-col gap-1 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+                          <span className="text-content-secondary shrink-0">Database Location</span>
+                          <span className="font-mono text-xs text-content-main break-all sm:text-right">
+                            {health.databasePath}
+                          </span>
+                        </div>
+                        <div className="px-4 py-3 text-xs leading-relaxed text-content-secondary">
+                          {health.message}
+                        </div>
+                      </div>
+                    )
+                  )}
+                </CardContent>
+              </Card>
+            </TabsContent>
+          </Tabs>
         </TabsContent>
 
         {/* About */}

@@ -114,6 +114,20 @@ Taskora is a standalone, local-first desktop productivity and task management wo
 - **UI Integration**:
   - Added **Productivity** navigation group (**Overview** `/productivity`, **Goals** `/productivity/goals`, **Activity** `/productivity/activity`, **Project Analytics** `/productivity/projects`), embeddable `ProjectAnalyticsSection` in **Project Details**, and the **Productivity** settings tab.
 
+### Phase 10: Backup, Import & Export
+- **SQLite Migration v9 (`src-tauri/src/database/migrations.rs`, `connection.rs`)**:
+  - Added `backup_settings`, `backup_history`, `import_history`, and `app_preferences` tables plus automatic pre-migration SQLite snapshots inside `run_migrations` and WAL-safe `backup_online_to_file`, `verify_sqlite_file_integrity`, and `replace_database_safely` (explicit connection release & WAL/SHM cleanup for Windows and Linux portability).
+- **Portable `.taskora-backup` Format (`src-tauri/src/services/backup/`, `restore/`)**:
+  - Standard ZIP archive containing `manifest.json` (app/schema version, platform, backup type, encryption algorithm, file sizes, SHA-256 map), `checksums.json`, `database.sqlite` (or `database.sqlite.enc`), and for full/safety backups `metadata/app-settings.json` (or `.enc`) plus `attachments/index.json`.
+  - **Encryption & Security**: Optional password encryption uses **Argon2id + AES-256-GCM** on desktop (with WebCrypto PBKDF2-SHA256 + AES-256-GCM in browser parity). Passwords are never stored anywhere in Taskora; a forgotten password cannot be recovered. Archive reading strictly rejects `..`, absolute paths, drive prefixes, and symlinks.
+  - **Automatic & Scheduled Backups**: Background Tokio scheduler runs while Taskora is open or minimized to the system tray and catches up missed backups on next launch, followed by retention cleanup (`keep_5`, `keep_10`, `keep_20`, `keep_30`, `keep_all`) that never deletes the last remaining valid backup.
+  - **Safe Atomic Restore**: Inspects integrity/checksums/schema compatibility, rejects future schemas cleanly, requires explicit confirmation, automatically creates a pre-restore safety snapshot, swaps databases under lock with automatic rollback on failure, and migrates older schemas forward.
+- **Export & Import Engines (`src-tauri/src/services/export/`, `import/`)**:
+  - **Export Formats**: **Taskora JSON** (filtered tasks, project bundles, or full logical workspace), **CSV** (RFC 4180 escaping with human-readable project, section, and label names plus customizable field selection), and **iCalendar (`.ics`)** (RFC 5545 `VEVENT` with `UID`, all-day vs timed durations, priority mapping, and warnings for unscheduled tasks).
+  - **Import Formats & Conflict Handling**: Auto-detects **Taskora JSON**, **Generic CSV** (interactive column mapping), **Todoist CSV** (inverted priority `4→P1`, `INDENT` parent-child linking, sections, `@labels`, recurring warnings), and **iCalendar (`.ics`)** (folded lines, escaped text, RRULE warnings). Supports preview validation, missing project/section/label creation, duplicate strategies (`skip`, `import_as_new`, `update_existing`, `merge`, `ask_each`), and transactional rollback.
+- **Tauri Backend Commands & UI**:
+  - Registered 28 commands in `commands/{backup, restore, export, import}.rs`, dedicated workspaces (`/data-management`, `/data-management/import`, `/data-management/export`), and **Settings → Data & Storage** tabs (**Backup & Restore**, **Import**, **Export**, **Diagnostics**).
+
 ---
 
 ## Development & Test Commands

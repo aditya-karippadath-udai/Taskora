@@ -18,6 +18,9 @@ import {ProductivityOverviewPage} from '@/features/productivity/pages/Productivi
 import {ProductivityGoalsPage} from '@/features/productivity/pages/ProductivityGoalsPage';
 import {ProductivityActivityPage} from '@/features/productivity/pages/ProductivityActivityPage';
 import {ProductivityProjectsPage} from '@/features/productivity/pages/ProductivityProjectsPage';
+import {BackupRestorePage} from '@/features/data-management/pages/BackupRestorePage';
+import {ImportPage} from '@/features/data-management/pages/ImportPage';
+import {ExportPage} from '@/features/data-management/pages/ExportPage';
 import {useNavigationStore} from '@/stores/navigationStore';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
 import type {AppRouteId, BreadcrumbItem} from '@/types/navigation';
@@ -109,6 +112,21 @@ const ROUTE_META_MAP: Record<string, RouteMeta> = {
     title: 'Project Analytics',
     breadcrumbs: [{label: 'Productivity', path: '/productivity'}, {label: 'Projects'}],
   },
+  '/data-management': {
+    id: 'data_management',
+    title: 'Backup & Restore',
+    breadcrumbs: [{label: 'Data Management'}, {label: 'Backup & Restore'}],
+  },
+  '/data-management/import': {
+    id: 'data_import',
+    title: 'Import Data',
+    breadcrumbs: [{label: 'Data Management', path: '/data-management'}, {label: 'Import'}],
+  },
+  '/data-management/export': {
+    id: 'data_export',
+    title: 'Export Data',
+    breadcrumbs: [{label: 'Data Management', path: '/data-management'}, {label: 'Export'}],
+  },
 };
 
 function NavigationSync() {
@@ -176,6 +194,9 @@ export function AppRouter() {
           <Route path="/productivity/goals" element={<ProductivityGoalsPage />} />
           <Route path="/productivity/activity" element={<ProductivityActivityPage />} />
           <Route path="/productivity/projects" element={<ProductivityProjectsPage />} />
+          <Route path="/data-management" element={<BackupRestorePage />} />
+          <Route path="/data-management/import" element={<ImportPage />} />
+          <Route path="/data-management/export" element={<ExportPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
