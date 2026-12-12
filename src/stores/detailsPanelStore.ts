@@ -1,4 +1,5 @@
 import {create} from 'zustand';
+import {useNavigationStore} from '@/stores/navigationStore';
 import type {Task} from '@/features/tasks/types/task';
 import type {SampleTask} from '@/types/sample';
 
@@ -22,13 +23,15 @@ export const useDetailsPanelStore = create<DetailsPanelState>((set) => ({
   selectedTaskId: null,
   selectedTask: null,
   selectedSampleTask: null,
-  openTaskPanel: (task) =>
+  openTaskPanel: (task) => {
+    useNavigationStore.getState().recordOpenedTask({id: task.id, title: task.title});
     set({
       isOpen: true,
       selectedTaskId: task.id,
       selectedTask: task,
       selectedSampleTask: null,
-    }),
+    });
+  },
   syncSelectedTask: (task) =>
     set((state) => (state.selectedTaskId === task.id ? {selectedTask: task} : state)),
   openPanel: (sampleTask) =>

@@ -15,6 +15,45 @@
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      (function () {
+        try {
+          var root = document.documentElement;
+          var themeRaw = localStorage.getItem('taskora-theme-preferences');
+          var mode = 'system';
+          if (themeRaw) {
+            var parsedTheme = JSON.parse(themeRaw);
+            if (parsedTheme && parsedTheme.state && parsedTheme.state.theme) {
+              mode = parsedTheme.state.theme;
+            }
+          }
+          var isDark =
+            mode === 'dark' ||
+            (mode === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (isDark) {
+            root.classList.add('dark');
+          } else {
+            root.classList.remove('dark');
+          }
+
+          var uiRaw = localStorage.getItem('taskora-ui-preferences');
+          if (uiRaw) {
+            var parsedUi = JSON.parse(uiRaw);
+            var st = parsedUi && parsedUi.state ? parsedUi.state : null;
+            if (st) {
+              root.dataset.density = st.density || (st.compactMode ? 'compact' : 'comfortable');
+              root.dataset.rowSpacing = st.rowSpacing || 'default';
+              root.dataset.fontSize = st.fontSize || 'medium';
+              root.dataset.reducedMotion = st.reducedMotion ? 'true' : 'false';
+            }
+          }
+        } catch (e) {
+          // Ignore storage access errors during startup
+        }
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

@@ -5,18 +5,25 @@ pub mod services;
 pub mod utils;
 
 use database::DatabaseState;
-use models::NotificationCloseBehavior;
 use services::backup::backup_scheduler;
-use services::desktop::tray::{self, AppTrayState};
+use services::desktop::{tray::{self, AppTrayState}, window_manager};
+use services::diagnostics;
 use services::reminders::{reminder_manager, scheduler};
-use tauri::{Manager, WindowEvent};
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            let _ = tray::restore_main_window(app);
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let wants_minimized = args.iter().any(|arg| arg == "--minimized");
+            if !wants_minimized {
+                let _ = tray::restore_main_window(app);
+            }
+            if let Some(route) = window_manager::parse_single_instance_route(&args) {
+                let _ = tray::restore_main_window(app);
+                let _ = app.emit("tray://navigate", route);
+            }
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
@@ -32,12 +39,23 @@ pub fn run() {
             let _ = services::recurrence::occurrence_generator::generate_due_occurrences(
                 &db_state, None, None,
             );
-            let initial_paused = reminder_manager::get_notification_settings(&db_state)
-                .map(|s| s.notifications_paused)
-                .unwrap_or(false);
+            let notif_settings = reminder_manager::get_notification_settings(&db_state).ok();
+            let initial_paused = notif_settings.as_ref().map(|s| s.notifications_paused).unwrap_or(false);
+            let initial_enabled = notif_settings.as_ref().map(|s| s.enabled).unwrap_or(true);
+
+            let launched_minimized = std::env::args().any(|arg| arg == "--minimized");
+            window_manager::apply_startup_window_state(app.handle(), &db_state, launched_minimized);
+
+            let _ = diagnostics::record_diagnostic_log(
+                &db_state,
+                "info",
+                "lifecycle",
+                "Taskora desktop backend initialized cleanly.",
+            );
+
             app.manage(db_state);
 
-            if let Err(err) = tray::setup_tray(app.handle(), initial_paused) {
+            if let Err(err) = tray::setup_tray(app.handle(), initial_paused, initial_enabled) {
                 eprintln!("Taskora tray setup warning: {err}");
             }
 
@@ -50,23 +68,19 @@ pub fn run() {
 
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                 let app_handle = window.app_handle();
-                if let Some(tray_state) = app_handle.try_state::<AppTrayState<tauri::Wry>>() {
-                    if tray_state.is_exiting() {
-                        return;
-                    }
-                }
                 if let Some(db) = app_handle.try_state::<DatabaseState>() {
-                    if let Ok(settings) = reminder_manager::get_notification_settings(db.inner()) {
-                        if settings.close_behavior == NotificationCloseBehavior::MinimizeToTray {
-                            api.prevent_close();
-                            let _ = window.hide();
-                        }
+                    if let Some(webview) = app_handle.get_webview_window("main") {
+                        let _ = window_manager::capture_window_geometry(&webview, db.inner());
                     }
                 }
             }
+            WindowEvent::CloseRequested { .. } => {
+                window_manager::handle_close_requested(window, event);
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::health::health_check,
@@ -269,7 +283,26 @@ pub fn run() {
             commands::import::execute_import,
             commands::import::list_import_history,
             commands::import::pick_import_file,
+            commands::desktop::get_window_preferences,
+            commands::desktop::update_window_preferences,
+            commands::desktop::get_saved_window_geometry,
+            commands::desktop::window_minimize,
+            commands::desktop::window_toggle_maximize,
+            commands::desktop::request_app_exit,
+            commands::diagnostics::get_app_diagnostics,
+            commands::diagnostics::run_diagnostic_checks,
+            commands::diagnostics::record_diagnostic_log,
+            commands::diagnostics::clear_diagnostic_logs,
+            commands::diagnostics::export_diagnostic_bundle,
+            commands::diagnostics::open_external_url,
+            commands::diagnostics::open_data_directory,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Taskora desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while building Taskora desktop application");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            window_manager::perform_graceful_shutdown(app_handle);
+        }
+    });
 }

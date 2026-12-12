@@ -3,6 +3,7 @@ import {labelService} from '@/features/labels/services/labelService';
 import type {CreateLabelInput, Label, UpdateLabelInput} from '@/features/labels/types/label';
 import type {Task} from '@/features/tasks/types/task';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
+import {recordLabelToggledUndo} from '@/features/undo/utils/undoRecorder';
 
 interface LabelStoreState {
   labels: Label[];
@@ -77,6 +78,8 @@ export const useLabelStore = create<LabelStoreState>((set, get) => ({
 
   assignLabelToTask: async (taskId, labelId) => {
     const task = await labelService.assignLabelToTask(taskId, labelId);
+    const labelName = get().labels.find((l) => l.id === labelId)?.name ?? 'label';
+    recordLabelToggledUndo(task, labelId, labelName, true);
     await Promise.all([
       get().refreshLabels(),
       get().loadTasksByLabel(labelId),
@@ -87,6 +90,8 @@ export const useLabelStore = create<LabelStoreState>((set, get) => ({
 
   removeLabelFromTask: async (taskId, labelId) => {
     const task = await labelService.removeLabelFromTask(taskId, labelId);
+    const labelName = get().labels.find((l) => l.id === labelId)?.name ?? 'label';
+    recordLabelToggledUndo(task, labelId, labelName, false);
     await Promise.all([
       get().refreshLabels(),
       get().loadTasksByLabel(labelId),

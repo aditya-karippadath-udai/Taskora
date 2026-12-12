@@ -92,6 +92,7 @@ export function TaskList({
   const selectedBulkIds = useSelectionStore((state) => state.selectedTaskIds);
   const selectionScope = useSelectionStore((state) => state.selectionScope);
   const focusedTaskId = useSelectionStore((state) => state.focusedTaskId);
+  const setFocusedTaskId = useSelectionStore((state) => state.setFocusedTaskId);
   const toggleTaskSelection = useSelectionStore((state) => state.toggleTaskSelection);
 
   const collapsedGroupsByScope = useViewPreferencesStore((state) => state.collapsedGroupsByScope);
@@ -300,6 +301,7 @@ export function TaskList({
                           showDueTimes={showDueTimes}
                           highlightQuery={highlightQuery}
                           onSelect={handleSelectTask}
+                          onFocusTask={(t) => setFocusedTaskId(t.id)}
                           onToggleBulkSelect={
                             enableSelection && scopeKey
                               ? (t) => toggleTaskSelection(t.id, scopeKey)

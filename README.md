@@ -128,6 +128,20 @@ Taskora is a standalone, local-first desktop productivity and task management wo
 - **Tauri Backend Commands & UI**:
   - Registered 28 commands in `commands/{backup, restore, export, import}.rs`, dedicated workspaces (`/data-management`, `/data-management/import`, `/data-management/export`), and **Settings → Data & Storage** tabs (**Backup & Restore**, **Import**, **Export**, **Diagnostics**).
 
+### Phase 11: Advanced Desktop Features & Polish
+- **SQLite Migration v10 (`src-tauri/src/database/migrations.rs`, `services/desktop/window_manager.rs`)**:
+  - Added `desktop_window_preferences`, `window_geometry`, `keyboard_shortcuts`, and `diagnostic_logs` tables plus clean WAL checkpointing (`PRAGMA wal_checkpoint(TRUNCATE)`) on application exit.
+- **Desktop Window Management, Tray & Lifecycle**:
+  - Persists and restores window geometry across launches with multi-monitor bounds validation (`validate_geometry_against_monitors`), rescuing windows whose previous monitor is disconnected or off-screen.
+  - Supports `rememberWindowPosition`, `startMaximized`, `startMinimized`, `minimizeToTray`, `closeToTray`, `confirmBeforeExit`, `--minimized` startup launch, single-instance route focus, and tray quick navigation (`Open Taskora`, `Quick Add Task`, `Inbox`, `Today's Tasks`, `Upcoming Tasks`, `Pause/Resume Notifications`, `Settings`, `Exit`).
+- **Command Palette (`Ctrl+K`), Global Search (`Ctrl+F`) & Customizable Shortcuts**:
+  - Added unified `CommandPaletteModal` (`Ctrl+K`) alongside dedicated `GlobalSearchModal` (`Ctrl+F`) with centralized `useKeyboardShortcuts` dispatch and `useShortcutStore` customizable bindings (blocking OS-reserved combinations and duplicate conflicts).
+- **Operation-Based Undo & Redo (`src/features/undo/`)**:
+  - Bounded 50-entry inverse-operation Undo/Redo (`Ctrl+Z` / `Ctrl+Shift+Z`) for task create/update/complete/reopen/delete/restore/move/reorder, label toggling, and project create/update/delete, with `updatedAt` conflict detection and interactive toast `Undo` actions.
+- **Contextual Quick Add, History, Notification Center & Appearance Polish**:
+  - Route-aware Quick Add defaults (`Inbox`, `Today`, `Project`, `Label`) with explicit confirmation when natural-language parsing reports warnings, unresolved expressions, or ambiguous candidates.
+  - Top bar history Back/Forward navigation (`useNavigationStore`), live Notification Center dropdown, drag-resizable sidebar (`220px–340px`), zero-flash startup theme/appearance script in `index.html`, configurable density/row spacing/font size/reduced motion, `React.lazy` route splitting, redacted diagnostic reports/logs, and strict `http://`/`https://` external URL validation.
+
 ---
 
 ## Development & Test Commands

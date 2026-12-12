@@ -15,6 +15,12 @@ import type {
   UpdateSectionInput,
 } from '@/features/projects/types/project';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
+import {taskService} from '@/features/tasks/services/taskService';
+import {
+  recordProjectCreatedUndo,
+  recordProjectDeletedUndo,
+  recordProjectUpdatedUndo,
+} from '@/features/undo/utils/undoRecorder';
 
 interface ProjectStoreState {
   projects: Project[];
@@ -140,12 +146,17 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
 
   createProject: async (input) => {
     const created = await projectService.createProject(input);
+    recordProjectCreatedUndo(created);
     await get().refreshProjects();
     return created;
   },
 
   updateProject: async (input) => {
+    const prev = await projectService.getProject(input.id).catch(() => null);
     const updated = await projectService.updateProject(input);
+    if (prev) {
+      recordProjectUpdatedUndo(prev, updated);
+    }
     await get().refreshProjects();
     if (get().sectionsByProject[updated.id] || get().statisticsByProject[updated.id]) {
       await get().loadProjectDetails(updated.id);
@@ -166,7 +177,18 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   },
 
   deleteProject: async (id, mode) => {
+    const existing = await projectService.getProject(id).catch(() => null);
+    const affectedTasks = existing
+      ? (await taskService.getProjectTasks(id).catch(() => [])).map((t) => ({
+          id: t.id,
+          projectId: t.projectId,
+          sectionId: t.sectionId,
+        }))
+      : [];
     await projectService.deleteProject(id, mode);
+    if (existing) {
+      recordProjectDeletedUndo(existing, mode, affectedTasks);
+    }
     await Promise.all([get().refreshProjects(), useTaskStore.getState().refreshAllViews()]);
   },
 

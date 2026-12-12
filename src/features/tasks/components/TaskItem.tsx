@@ -11,6 +11,7 @@ import {
 } from '@/features/tasks/components/TaskMenu';
 import {LabelBadge} from '@/features/labels/components/LabelBadge';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
+import {useUIStore} from '@/stores/uiStore';
 import type {Task, TaskPriority, ViewDensity} from '@/features/tasks/types/task';
 import {
   formatDueDateLabel,
@@ -33,6 +34,7 @@ export interface TaskItemProps {
   showDueTimes?: boolean;
   highlightQuery?: string;
   onSelect: (task: Task) => void;
+  onFocusTask?: (task: Task) => void;
   onToggleBulkSelect?: (task: Task) => void;
   onToggleComplete: (task: Task) => void;
   onPriorityChange: (task: Task, priority: TaskPriority) => void;
@@ -76,6 +78,7 @@ export function TaskItem({
   showDueTimes = true,
   highlightQuery,
   onSelect,
+  onFocusTask,
   onToggleBulkSelect,
   onToggleComplete,
   onPriorityChange,
@@ -88,6 +91,8 @@ export function TaskItem({
   });
 
   const projects = useProjectStore((state) => state.projects);
+  const uiDensity = useUIStore((state) => state.density);
+  const rowSpacing = useUIStore((state) => state.rowSpacing);
   const project =
     showProjectContext && task.projectId
       ? projects.find((p) => p.id === task.projectId)
@@ -98,7 +103,8 @@ export function TaskItem({
     transition,
   };
 
-  const isCompact = density === 'compact';
+  const isCompact = density === 'compact' || uiDensity === 'compact' || rowSpacing === 'compact';
+  const isRelaxed = !isCompact && rowSpacing === 'relaxed';
   const isCompleted = task.status === 'completed';
   const overdue = isTaskOverdue(task);
   const dueToday = isTaskDueToday(task);
@@ -119,11 +125,14 @@ export function TaskItem({
       <div
         ref={setNodeRef}
         style={style}
+        tabIndex={0}
+        onFocus={() => onFocusTask?.(task)}
         onClick={() => onSelect(task)}
         data-task-id={task.id}
+        data-focused={isFocused ? 'true' : 'false'}
         className={cn(
-          'group flex items-start gap-2.5 rounded-lg border transition-colors duration-150 cursor-pointer',
-          isCompact ? 'px-2.5 py-1.5' : 'px-3 py-2.5',
+          'group flex items-start gap-2.5 rounded-lg border transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/45',
+          isCompact ? 'px-2.5 py-1.5' : isRelaxed ? 'px-3.5 py-3.5' : 'px-3 py-2.5',
           isDragging && 'opacity-60 shadow-(--shadow-elevated) z-10',
           isBulkSelected
             ? 'border-accent-primary/60 bg-accent-primary-subtle/30'

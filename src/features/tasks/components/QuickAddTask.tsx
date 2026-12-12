@@ -39,6 +39,7 @@ import {previewRecurrenceInWeb} from '@/features/recurrence/services/recurrenceD
 import {projectService} from '@/features/projects/services/projectService';
 import type {Section} from '@/features/projects/types/project';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
+import {useLabelStore} from '@/features/labels/stores/labelStore';
 import {NaturalLanguagePreviewCard} from '@/features/tasks/components/NaturalLanguagePreviewCard';
 import {naturalLanguageService} from '@/features/tasks/services/naturalLanguageService';
 import {ReminderConfigSection} from '@/features/reminders/components/ReminderConfigSection';
@@ -66,11 +67,14 @@ export function QuickAddTask() {
   const defaultDueDate = useUIStore((state) => state.quickAddDefaultDueDate);
   const defaultProjectId = useUIStore((state) => state.quickAddDefaultProjectId);
   const defaultSectionId = useUIStore((state) => state.quickAddDefaultSectionId);
+  const defaultLabelIds = useUIStore((state) => state.quickAddDefaultLabelIds);
+  const contextLabel = useUIStore((state) => state.quickAddContextLabel);
   const initialText = useUIStore((state) => state.quickAddInitialText);
   const closeQuickAdd = useUIStore((state) => state.closeQuickAdd);
   const openTaskEditor = useUIStore((state) => state.openTaskEditor);
 
   const projects = useProjectStore((state) => state.projects);
+  const labels = useLabelStore((state) => state.labels);
   const createTask = useTaskStore((state) => state.createTask);
   const createRecurrenceRule = useTaskStore((state) => state.createRecurrenceRule);
 
@@ -81,6 +85,7 @@ export function QuickAddTask() {
   const [autoParse, setAutoParse] = useState(true);
   const [isParsing, setIsParsing] = useState(false);
   const [parsedPreview, setParsedPreview] = useState<ParsedTask | null>(null);
+  const [confirmAmbiguousParse, setConfirmAmbiguousParse] = useState(false);
 
   // Traditional mode state
   const [title, setTitle] = useState('');
@@ -110,6 +115,7 @@ export function QuickAddTask() {
       const trimmed = sentence.trim();
       if (!trimmed) {
         setParsedPreview(null);
+        setConfirmAmbiguousParse(false);
         return;
       }
       setIsParsing(true);
@@ -120,7 +126,18 @@ export function QuickAddTask() {
           defaultProjectId,
           defaultSectionId,
         });
-        setParsedPreview(result);
+        const mergedLabelIds = Array.from(new Set([...defaultLabelIds, ...result.labelIds]));
+        const extraResolvedLabels = defaultLabelIds
+          .map((id) => labels.find((l) => l.id === id))
+          .filter((l): l is NonNullable<typeof l> => Boolean(l))
+          .filter((l) => !result.resolvedLabels.some((rl) => rl.id === l.id))
+          .map((l) => ({id: l.id, name: l.name, color: l.color}));
+        setParsedPreview({
+          ...result,
+          labelIds: mergedLabelIds,
+          resolvedLabels: [...result.resolvedLabels, ...extraResolvedLabels],
+        });
+        setConfirmAmbiguousParse(false);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to parse sentence.';
         setError(msg);
@@ -128,7 +145,7 @@ export function QuickAddTask() {
         setIsParsing(false);
       }
     },
-    [defaultDueDate, defaultProjectId, defaultSectionId],
+    [defaultDueDate, defaultProjectId, defaultSectionId, defaultLabelIds, labels],
   );
 
   useEffect(() => {
@@ -137,6 +154,7 @@ export function QuickAddTask() {
       const seed = initialText ?? '';
       setNlInput(seed);
       setParsedPreview(null);
+      setConfirmAmbiguousParse(false);
       setTitle('');
       setDescription('');
       setPriority(4);
@@ -144,7 +162,7 @@ export function QuickAddTask() {
       setDueTime('');
       setSelectedProjectId(defaultProjectId ?? INBOX_VALUE);
       setSelectedSectionId(defaultSectionId ?? NO_SECTION_VALUE);
-      setSelectedLabelIds([]);
+      setSelectedLabelIds(defaultLabelIds);
       setRecurrenceDraft(createDefaultRecurrenceDraft(defaultDueDate, false));
       setHasCustomStartDate(false);
       setReminderTemplates([]);
@@ -154,7 +172,15 @@ export function QuickAddTask() {
       }
       window.setTimeout(() => nlInputRef.current?.focus(), 20);
     }
-  }, [isOpen, defaultDueDate, defaultProjectId, defaultSectionId, initialText, runParse]);
+  }, [
+    isOpen,
+    defaultDueDate,
+    defaultProjectId,
+    defaultSectionId,
+    defaultLabelIds,
+    initialText,
+    runParse,
+  ]);
 
   // Debounced live parse in Natural Language mode
   useEffect(() => {
@@ -193,6 +219,14 @@ export function QuickAddTask() {
     };
   }, [isOpen, selectedProjectId]);
 
+  const hasParseWarningsOrAmbiguity = Boolean(
+    parsedPreview &&
+    (parsedPreview.warnings.length > 0 ||
+      parsedPreview.unresolvedExpressions.length > 0 ||
+      parsedPreview.projectCandidates.length > 0 ||
+      parsedPreview.sectionCandidates.length > 0),
+  );
+
   const handleCreateFromNaturalLanguage = async (closeAfter: boolean) => {
     setError(null);
     let activePreview = parsedPreview;
@@ -204,6 +238,11 @@ export function QuickAddTask() {
         return;
       }
       await runParse(nlInput);
+      return;
+    }
+
+    if (hasParseWarningsOrAmbiguity && !confirmAmbiguousParse) {
+      setError('Review and confirm the unresolved or ambiguous fields below before creating.');
       return;
     }
 
@@ -417,7 +456,7 @@ export function QuickAddTask() {
         setTitle('');
         setDescription('');
         setDueTime('');
-        setSelectedLabelIds([]);
+        setSelectedLabelIds(defaultLabelIds);
         setRecurrenceDraft(createDefaultRecurrenceDraft(dueDate || defaultDueDate, false));
         setHasCustomStartDate(false);
         setReminderTemplates([]);
@@ -523,6 +562,11 @@ export function QuickAddTask() {
             </div>
           </div>
           <DialogDescription>
+            {contextLabel && (
+              <span className="mr-2 font-medium text-accent-primary">
+                Context: {contextLabel} ·
+              </span>
+            )}
             {mode === 'natural'
               ? 'Type a sentence and review the parsed fields. Press Enter to parse, Ctrl+Enter to create, or Esc to close.'
               : 'Fill out task fields directly, press Enter to create, or Escape to close.'}
@@ -585,6 +629,26 @@ export function QuickAddTask() {
               <NaturalLanguagePreviewCard parsed={parsedPreview} onChange={setParsedPreview} />
             )}
 
+            {hasParseWarningsOrAmbiguity && (
+              <label className="flex items-start gap-2 rounded-md border border-status-warning/40 bg-status-warning-subtle/40 px-3 py-2 text-xs text-content-main cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={confirmAmbiguousParse}
+                  onChange={(e) => {
+                    setConfirmAmbiguousParse(e.target.checked);
+                    if (e.target.checked && error) {
+                      setError(null);
+                    }
+                  }}
+                  className="mt-0.5 h-3.5 w-3.5 accent-accent-primary cursor-pointer"
+                />
+                <span>
+                  I reviewed the warnings, unresolved expressions, or ambiguous matches and want to
+                  create this task with the previewed fields.
+                </span>
+              </label>
+            )}
+
             {error && (
               <p className="rounded-md border border-status-danger/30 bg-status-danger-subtle px-3 py-2 text-xs text-status-danger">
                 {error}
@@ -619,10 +683,19 @@ export function QuickAddTask() {
               <Button
                 type="button"
                 variant="primary"
-                disabled={isSubmitting || !parsedPreview || !parsedPreview.title.trim()}
+                disabled={
+                  isSubmitting ||
+                  !parsedPreview ||
+                  !parsedPreview.title.trim() ||
+                  (hasParseWarningsOrAmbiguity && !confirmAmbiguousParse)
+                }
                 onClick={() => void handleCreateFromNaturalLanguage(!keepOpen)}
               >
-                {isSubmitting ? 'Adding...' : 'Create Task'}
+                {isSubmitting
+                  ? 'Adding...'
+                  : hasParseWarningsOrAmbiguity
+                    ? 'Confirm & Create Task'
+                    : 'Create Task'}
               </Button>
             </DialogFooter>
           </div>

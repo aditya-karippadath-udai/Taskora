@@ -3,8 +3,10 @@ import {Outlet} from 'react-router-dom';
 import {Sidebar} from '@/components/layout/Sidebar';
 import {TopBar} from '@/components/layout/TopBar';
 import {DetailsPanel} from '@/components/layout/DetailsPanel';
+import {CommandPaletteModal} from '@/components/navigation/CommandPaletteModal';
 import {GlobalSearchModal} from '@/components/navigation/GlobalSearchModal';
 import {QuickAddTask} from '@/features/tasks/components/QuickAddTask';
+import {FocusedTaskQuickActionHost} from '@/features/tasks/components/FocusedTaskQuickActionHost';
 import {TaskEditor} from '@/features/tasks/components/TaskEditor';
 import {RecurrenceDialogsHost} from '@/features/recurrence/components/RecurrenceDialogsHost';
 import {AddProjectModal} from '@/components/navigation/AddProjectModal';
@@ -68,9 +70,11 @@ export function AppShell() {
 
       <DetailsPanel />
 
+      <CommandPaletteModal />
       <GlobalSearchModal />
       <FilterBuilderDialog />
       <QuickAddTask />
+      <FocusedTaskQuickActionHost />
       <TaskEditor />
       <RecurrenceDialogsHost />
       <AddProjectModal />

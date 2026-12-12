@@ -221,4 +221,13 @@ impl DatabaseState {
             .parse::<u32>()
             .unwrap_or(migrations::CURRENT_SCHEMA_VERSION))
     }
+
+    /// Flushes WAL frames cleanly into the main SQLite database file during application shutdown.
+    pub fn flush_for_exit(&self) {
+        if let Ok(guard) = self.connection.lock() {
+            if let Some(conn) = guard.as_ref() {
+                let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            }
+        }
+    }
 }

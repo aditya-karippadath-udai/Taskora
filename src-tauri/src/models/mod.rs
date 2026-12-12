@@ -1,6 +1,7 @@
 pub mod analytics;
 pub mod backup;
 pub mod backup_manifest;
+pub mod desktop;
 pub mod export;
 pub mod filter;
 pub mod goal;
@@ -26,6 +27,10 @@ pub use backup::{
     RestoreResult, UpdateBackupSettingsInput,
 };
 pub use backup_manifest::{BackupFormatManifest, BackupType};
+pub use desktop::{
+    AppDiagnosticsReport, DiagnosticCheckItem, DiagnosticLogEntry, SaveWindowGeometryInput,
+    SavedWindowGeometry, UpdateWindowPreferencesInput, WindowPreferences,
+};
 pub use export::{
     ExportCalendarRequest, ExportFormat, ExportPreviewResult, ExportProjectsRequest, ExportResult,
     ExportScope, ExportTasksRequest,

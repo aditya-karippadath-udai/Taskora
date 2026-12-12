@@ -4,7 +4,10 @@ import {listen, type UnlistenFn} from '@tauri-apps/api/event';
 import {isTauriRuntime} from '@/services/tauri';
 import {useReminderStore} from '@/features/reminders/stores/reminderStore';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
+import {useProjectStore} from '@/features/projects/stores/projectStore';
+import {useLabelStore} from '@/features/labels/stores/labelStore';
 import {useUIStore} from '@/stores/uiStore';
+import {resolveQuickAddContextFromLocation} from '@/utils/quickAddContext';
 import type {TriggeredReminderEvent} from '@/features/reminders/types/notification';
 
 const WEB_POLL_INTERVAL_MS = 15_000;
@@ -14,6 +17,7 @@ export function useReminderEvents(): void {
 
   useEffect(() => {
     void useReminderStore.getState().loadSettings();
+    void useReminderStore.getState().loadUpcoming();
 
     if (!isTauriRuntime()) {
       const runCheck = () => {
@@ -52,7 +56,22 @@ export function useReminderEvents(): void {
         }
 
         const unlistenQuickAdd = await listen('tray://quick-add', () => {
-          useUIStore.getState().openQuickAdd();
+          const ctx = resolveQuickAddContextFromLocation(
+            window.location.pathname,
+            window.location.search,
+            useProjectStore.getState().projects,
+            useLabelStore.getState().labels,
+          );
+          useUIStore
+            .getState()
+            .openQuickAdd(
+              ctx.defaultDueDate,
+              ctx.defaultProjectId,
+              ctx.defaultSectionId,
+              null,
+              ctx.defaultLabelIds,
+              ctx.contextLabel,
+            );
         });
         if (disposed) {
           unlistenQuickAdd();

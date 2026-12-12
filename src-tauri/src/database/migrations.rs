@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use super::connection::DatabaseError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 9;
+pub const CURRENT_SCHEMA_VERSION: u32 = 10;
 
 pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
     conn.execute_batch(
@@ -816,6 +816,65 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
 
             INSERT OR IGNORE INTO _schema_migrations (version, name, applied_at)
             VALUES (9, 'phase_10_backup_import_export', datetime('now'));
+            ",
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 10 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS desktop_window_preferences (
+                id TEXT PRIMARY KEY NOT NULL,
+                start_maximized INTEGER NOT NULL DEFAULT 0 CHECK (start_maximized IN (0, 1)),
+                minimize_to_tray INTEGER NOT NULL DEFAULT 0 CHECK (minimize_to_tray IN (0, 1)),
+                close_to_tray INTEGER NOT NULL DEFAULT 1 CHECK (close_to_tray IN (0, 1)),
+                remember_window_position INTEGER NOT NULL DEFAULT 1 CHECK (remember_window_position IN (0, 1)),
+                start_minimized INTEGER NOT NULL DEFAULT 0 CHECK (start_minimized IN (0, 1)),
+                confirm_before_exit INTEGER NOT NULL DEFAULT 0 CHECK (confirm_before_exit IN (0, 1)),
+                updated_at TEXT NOT NULL
+            );
+
+            INSERT OR IGNORE INTO desktop_window_preferences (id, updated_at)
+            VALUES ('default', datetime('now'));
+
+            CREATE TABLE IF NOT EXISTS window_geometry (
+                id TEXT PRIMARY KEY NOT NULL,
+                x INTEGER NOT NULL,
+                y INTEGER NOT NULL,
+                width INTEGER NOT NULL CHECK (width >= 480),
+                height INTEGER NOT NULL CHECK (height >= 360),
+                is_maximized INTEGER NOT NULL DEFAULT 0 CHECK (is_maximized IN (0, 1)),
+                monitor_name TEXT,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS keyboard_shortcuts (
+                action_id TEXT PRIMARY KEY NOT NULL,
+                keys_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS diagnostic_logs (
+                id TEXT PRIMARY KEY NOT NULL,
+                level TEXT NOT NULL CHECK (level IN ('info', 'warn', 'error')),
+                category TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_diagnostic_logs_created
+                ON diagnostic_logs(created_at DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_tasks_deleted_status_due
+                ON tasks(deleted_at, status, due_date, position);
+
+            INSERT OR REPLACE INTO _foundation_meta (key, value)
+            VALUES ('schema_version', '10');
+
+            INSERT OR IGNORE INTO _schema_migrations (version, name, applied_at)
+            VALUES (10, 'phase_11_desktop_polish', datetime('now'));
             ",
         )?;
         tx.commit()?;

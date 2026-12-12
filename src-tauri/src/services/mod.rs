@@ -1,6 +1,7 @@
 pub mod analytics;
 pub mod backup;
 pub mod desktop;
+pub mod diagnostics;
 pub mod export;
 pub mod filters;
 pub mod goals;

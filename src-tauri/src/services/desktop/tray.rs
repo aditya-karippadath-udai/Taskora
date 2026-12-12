@@ -80,10 +80,11 @@ pub fn sync_tray_pause_label<R: Runtime>(app: &AppHandle<R>, paused: bool) {
     }
 }
 
-pub fn setup_tray(app: &AppHandle, initial_paused: bool) -> tauri::Result<()> {
+pub fn setup_tray(app: &AppHandle, initial_paused: bool, notifications_enabled: bool) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "tray_open", "Open Taskora", true, None::<&str>)?;
     let quick_add_item =
         MenuItem::with_id(app, "tray_quick_add", "Quick Add Task", true, None::<&str>)?;
+    let inbox_item = MenuItem::with_id(app, "tray_inbox", "Inbox", true, None::<&str>)?;
     let today_item = MenuItem::with_id(app, "tray_today", "Today's Tasks", true, None::<&str>)?;
     let upcoming_item =
         MenuItem::with_id(app, "tray_upcoming", "Upcoming Tasks", true, None::<&str>)?;
@@ -92,7 +93,13 @@ pub fn setup_tray(app: &AppHandle, initial_paused: bool) -> tauri::Result<()> {
     } else {
         "Pause Notifications"
     };
-    let pause_item = MenuItem::with_id(app, "tray_toggle_pause", pause_label, true, None::<&str>)?;
+    let pause_item = MenuItem::with_id(
+        app,
+        "tray_toggle_pause",
+        pause_label,
+        notifications_enabled,
+        None::<&str>,
+    )?;
     let settings_item = MenuItem::with_id(app, "tray_settings", "Settings", true, None::<&str>)?;
     let exit_item = MenuItem::with_id(app, "tray_exit", "Exit", true, None::<&str>)?;
 
@@ -106,6 +113,7 @@ pub fn setup_tray(app: &AppHandle, initial_paused: bool) -> tauri::Result<()> {
             &open_item,
             &quick_add_item,
             &sep1,
+            &inbox_item,
             &today_item,
             &upcoming_item,
             &sep2,
@@ -142,6 +150,10 @@ pub fn setup_tray(app: &AppHandle, initial_paused: bool) -> tauri::Result<()> {
                 let _ = restore_main_window(app);
                 let _ = app.emit("tray://quick-add", ());
             }
+            "tray_inbox" => {
+                let _ = restore_main_window(app);
+                let _ = app.emit("tray://navigate", "/inbox");
+            }
             "tray_today" => {
                 let _ = restore_main_window(app);
                 let _ = app.emit("tray://navigate", "/today");
@@ -170,10 +182,7 @@ pub fn setup_tray(app: &AppHandle, initial_paused: bool) -> tauri::Result<()> {
                 }
             }
             "tray_exit" => {
-                if let Some(tray_state) = app.try_state::<AppTrayState<tauri::Wry>>() {
-                    tray_state.mark_exiting();
-                }
-                app.exit(0);
+                crate::services::desktop::window_manager::exit_application_cleanly(app);
             }
             _ => {}
         });

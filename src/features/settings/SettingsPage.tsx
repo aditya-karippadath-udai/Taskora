@@ -6,12 +6,15 @@ import {
   Bell,
   Database,
   Info,
+  Keyboard,
   Laptop,
+  Maximize2,
   Minimize2,
+  Monitor,
   MonitorCog,
   Moon,
   Palette,
-  RefreshCw,
+  RotateCcw,
   Search,
   Settings2,
   Sun,
@@ -34,26 +37,46 @@ import {NotificationSettings} from '@/features/settings/components/NotificationS
 import {ReminderSettings} from '@/features/settings/components/ReminderSettings';
 import {SearchFilterSettings} from '@/features/settings/components/SearchFilterSettings';
 import {ProductivitySettings} from '@/features/settings/components/ProductivitySettings';
+import {ShortcutSettingsSection} from '@/features/settings/components/ShortcutSettingsSection';
+import {DiagnosticsSection} from '@/features/settings/components/DiagnosticsSection';
 import {BackupRestorePage} from '@/features/data-management/pages/BackupRestorePage';
 import {ImportPage} from '@/features/data-management/pages/ImportPage';
 import {ExportPage} from '@/features/data-management/pages/ExportPage';
 import {desktopService} from '@/features/reminders/services/desktopService';
+import {desktopWindowService} from '@/features/desktop/services/desktopWindowService';
+import type {
+  UpdateWindowPreferencesInput,
+  WindowPreferences,
+} from '@/features/desktop/types/desktop';
 import {useReminderStore} from '@/features/reminders/stores/reminderStore';
 import type {NotificationCloseBehavior} from '@/features/reminders/types/notification';
 import {useThemeStore} from '@/stores/themeStore';
 import {useSidebarStore} from '@/stores/sidebarStore';
-import {useUIStore} from '@/stores/uiStore';
-import {useBackendHealth} from '@/hooks/useBackendHealth';
+import {
+  useUIStore,
+  type AppFontSize,
+  type TaskRowSpacing,
+  type WorkspaceDensity,
+} from '@/stores/uiStore';
 import type {ThemeMode} from '@/types/theme';
 import {APP_IDENTIFIER, APP_NAME, APP_PHASE, APP_VERSION} from '@/utils/constants';
 import {cn} from '@/utils/cn';
+import {isTauriRuntime} from '@/services/tauri';
 
 type SettingsTab =
-  'appearance' | 'general' | 'notifications' | 'search' | 'productivity' | 'data' | 'about';
+  | 'appearance'
+  | 'general'
+  | 'shortcuts'
+  | 'notifications'
+  | 'search'
+  | 'productivity'
+  | 'data'
+  | 'about';
 
 const VALID_TABS: SettingsTab[] = [
   'appearance',
   'general',
+  'shortcuts',
   'notifications',
   'search',
   'productivity',
@@ -113,8 +136,16 @@ export function SettingsPage() {
   const isProjectsExpanded = useSidebarStore((state) => state.isProjectsExpanded);
   const toggleProjectsExpanded = useSidebarStore((state) => state.toggleProjectsExpanded);
 
-  const compactMode = useUIStore((state) => state.compactMode);
-  const setCompactMode = useUIStore((state) => state.setCompactMode);
+  const density = useUIStore((state) => state.density);
+  const setDensity = useUIStore((state) => state.setDensity);
+  const rowSpacing = useUIStore((state) => state.rowSpacing);
+  const setRowSpacing = useUIStore((state) => state.setRowSpacing);
+  const fontSize = useUIStore((state) => state.fontSize);
+  const setFontSize = useUIStore((state) => state.setFontSize);
+  const reducedMotion = useUIStore((state) => state.reducedMotion);
+  const setReducedMotion = useUIStore((state) => state.setReducedMotion);
+  const sidebarWidth = useUIStore((state) => state.sidebarWidth);
+  const setSidebarWidth = useUIStore((state) => state.setSidebarWidth);
 
   const reminderSettings = useReminderStore((state) => state.settings);
   const loadReminderSettings = useReminderStore((state) => state.loadSettings);
@@ -125,13 +156,8 @@ export function SettingsPage() {
   const setAutostart = useReminderStore((state) => state.setAutostart);
 
   const [autostartBusy, setAutostartBusy] = useState(false);
-
-  const {
-    health,
-    isLoading: isHealthLoading,
-    error: healthError,
-    refresh: refreshHealth,
-  } = useBackendHealth();
+  const [windowPrefs, setWindowPrefs] = useState<WindowPreferences | null>(null);
+  const [windowPrefsBusy, setWindowPrefsBusy] = useState(false);
 
   useEffect(() => {
     if (activeTab === 'general') {
@@ -141,6 +167,10 @@ export function SettingsPage() {
       if (!desktopCapabilities || !autostartStatus) {
         void loadDesktopStatus();
       }
+      void desktopWindowService
+        .getWindowPreferences()
+        .then(setWindowPrefs)
+        .catch(() => undefined);
     }
   }, [
     activeTab,
@@ -173,7 +203,12 @@ export function SettingsPage() {
 
   const handleCloseBehaviorChange = async (value: string) => {
     try {
-      await updateReminderSettings({closeBehavior: value as NotificationCloseBehavior});
+      await Promise.all([
+        updateReminderSettings({closeBehavior: value as NotificationCloseBehavior}),
+        desktopWindowService
+          .updateWindowPreferences({closeToTray: value === 'minimize_to_tray'})
+          .then(setWindowPrefs),
+      ]);
       toast.success(
         value === 'minimize_to_tray'
           ? 'Window close will minimize Taskora to the system tray'
@@ -181,6 +216,24 @@ export function SettingsPage() {
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to update close behavior.');
+    }
+  };
+
+  const handleUpdateWindowPref = async (input: UpdateWindowPreferencesInput) => {
+    setWindowPrefsBusy(true);
+    try {
+      const updated = await desktopWindowService.updateWindowPreferences(input);
+      setWindowPrefs(updated);
+      if (input.closeToTray !== undefined) {
+        await updateReminderSettings({
+          closeBehavior: input.closeToTray ? 'minimize_to_tray' : 'exit',
+        });
+      }
+      toast.success('Window behavior preference saved');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to update window preference.');
+    } finally {
+      setWindowPrefsBusy(false);
     }
   };
 
@@ -217,7 +270,7 @@ export function SettingsPage() {
     <div className="space-y-6 pb-8">
       <PageHeader
         title="Settings"
-        description="Configure appearance, desktop integration, reminder schedules, and local storage diagnostics."
+        description="Configure appearance, window behavior, keyboard shortcuts, reminders, and system diagnostics."
       />
 
       <Tabs value={activeTab} onValueChange={handleTabChange}>
@@ -230,13 +283,17 @@ export function SettingsPage() {
             <Settings2 className="h-3.5 w-3.5" />
             General
           </TabsTrigger>
+          <TabsTrigger value="shortcuts" className="gap-1.5">
+            <Keyboard className="h-3.5 w-3.5" />
+            Shortcuts
+          </TabsTrigger>
           <TabsTrigger value="notifications" className="gap-1.5">
             <Bell className="h-3.5 w-3.5" />
             Notifications
           </TabsTrigger>
           <TabsTrigger value="search" className="gap-1.5">
             <Search className="h-3.5 w-3.5" />
-            Search & Filters
+            Search &amp; Filters
           </TabsTrigger>
           <TabsTrigger value="productivity" className="gap-1.5">
             <BarChart3 className="h-3.5 w-3.5" />
@@ -244,7 +301,7 @@ export function SettingsPage() {
           </TabsTrigger>
           <TabsTrigger value="data" className="gap-1.5">
             <Database className="h-3.5 w-3.5" />
-            Data & Storage
+            Data &amp; Storage
           </TabsTrigger>
           <TabsTrigger value="about" className="gap-1.5">
             <Info className="h-3.5 w-3.5" />
@@ -258,8 +315,8 @@ export function SettingsPage() {
             <CardHeader>
               <CardTitle>Theme</CardTitle>
               <CardDescription>
-                Select your preferred color theme. Your choice is saved locally and restored
-                automatically on launch.
+                Select your preferred color theme. Applied prior to first paint so there is zero
+                startup flicker.
               </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-3 sm:grid-cols-3">
@@ -302,12 +359,130 @@ export function SettingsPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Sidebar & Workspace Density</CardTitle>
+              <CardTitle>Layout, Typography &amp; Accessibility</CardTitle>
               <CardDescription>
-                Control sidebar presentation and list spacing across the desktop shell.
+                Tailor workspace density, task row spacing, font size, sidebar width, and motion
+                sensitivity.
               </CardDescription>
             </CardHeader>
             <CardContent className="divide-y divide-border-subtle pt-0">
+              <SettingRow
+                title="Workspace Density"
+                description="Choose comfortable spacing or compact high-density workspace controls."
+                control={
+                  <Select
+                    value={density}
+                    onValueChange={(value) => {
+                      setDensity(value as WorkspaceDensity);
+                      toast.success(`Density set to ${value}`);
+                    }}
+                  >
+                    <SelectTrigger className="w-44" aria-label="Workspace Density">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="comfortable">Comfortable</SelectItem>
+                      <SelectItem value="compact">Compact</SelectItem>
+                    </SelectContent>
+                  </Select>
+                }
+              />
+
+              <SettingRow
+                title="Task Row Spacing"
+                description="Adjust vertical padding and breathing room between tasks in lists."
+                control={
+                  <Select
+                    value={rowSpacing}
+                    onValueChange={(value) => {
+                      setRowSpacing(value as TaskRowSpacing);
+                      toast.success(`Task row spacing set to ${value}`);
+                    }}
+                  >
+                    <SelectTrigger className="w-44" aria-label="Task Row Spacing">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="compact">Compact</SelectItem>
+                      <SelectItem value="default">Default</SelectItem>
+                      <SelectItem value="relaxed">Relaxed</SelectItem>
+                    </SelectContent>
+                  </Select>
+                }
+              />
+
+              <SettingRow
+                title="Interface Font Size"
+                description="Scale typography across views, menus, and task metadata for comfortable reading."
+                control={
+                  <Select
+                    value={fontSize}
+                    onValueChange={(value) => {
+                      setFontSize(value as AppFontSize);
+                      toast.success(`Font size set to ${value}`);
+                    }}
+                  >
+                    <SelectTrigger className="w-44" aria-label="Interface Font Size">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="small">Small</SelectItem>
+                      <SelectItem value="medium">Medium (Default)</SelectItem>
+                      <SelectItem value="large">Large</SelectItem>
+                    </SelectContent>
+                  </Select>
+                }
+              />
+
+              <SettingRow
+                title="Sidebar Width"
+                description="Drag the sidebar divider or adjust width between 220px and 340px."
+                statusText={`${sidebarWidth}px`}
+                control={
+                  <div className="flex items-center gap-2.5">
+                    <input
+                      type="range"
+                      min={220}
+                      max={340}
+                      step={4}
+                      value={sidebarWidth}
+                      aria-label="Sidebar Width"
+                      onChange={(e) => setSidebarWidth(Number(e.target.value))}
+                      className="w-32 accent-accent-primary cursor-pointer"
+                    />
+                    <span className="font-mono text-xs text-content-main tabular-nums w-11 text-right">
+                      {sidebarWidth}px
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={sidebarWidth === 260}
+                      onClick={() => setSidebarWidth(260)}
+                      title="Reset sidebar width to 260px"
+                      className="h-7 px-2"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                }
+              />
+
+              <SettingRow
+                title="Reduce Motion"
+                description="Disable UI transition and animation effects across dialogs, menus, and panels."
+                control={
+                  <Switch
+                    checked={reducedMotion}
+                    onCheckedChange={(checked) => {
+                      setReducedMotion(checked);
+                      toast.success(checked ? 'Reduced motion enabled' : 'Reduced motion disabled');
+                    }}
+                    aria-label="Reduce Motion"
+                  />
+                }
+              />
+
               <SettingRow
                 title="Collapse Left Sidebar"
                 description="Show compact navigation icons with hover tooltips to maximize workspace width."
@@ -341,17 +516,6 @@ export function SettingsPage() {
                   />
                 }
               />
-              <SettingRow
-                title="Compact Navigation Density"
-                description="Reduce vertical padding on sidebar navigation items."
-                control={
-                  <Switch
-                    checked={compactMode}
-                    onCheckedChange={(checked) => setCompactMode(checked)}
-                    aria-label="Compact Navigation Density"
-                  />
-                }
-              />
             </CardContent>
           </Card>
         </TabsContent>
@@ -360,7 +524,120 @@ export function SettingsPage() {
         <TabsContent value="general" className="space-y-6">
           <Card>
             <CardHeader>
-              <CardTitle>Desktop Startup & System Tray</CardTitle>
+              <CardTitle className="flex items-center gap-2">
+                <Monitor className="h-4 w-4 text-accent-primary" />
+                Desktop Window Behavior
+              </CardTitle>
+              <CardDescription>
+                Control how Taskora restores window geometry, handles minimize/close actions, and
+                confirms exits on Ubuntu Linux and Windows.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="divide-y divide-border-subtle pt-0">
+              <SettingRow
+                title="Remember Window Position & Size"
+                description="Restore your previous window bounds on launch, automatically rescuing off-screen windows if monitors change."
+                control={
+                  <Switch
+                    checked={windowPrefs?.rememberWindowPosition ?? true}
+                    disabled={windowPrefsBusy}
+                    onCheckedChange={(checked) =>
+                      void handleUpdateWindowPref({rememberWindowPosition: checked})
+                    }
+                    aria-label="Remember Window Position and Size"
+                  />
+                }
+              />
+              <SettingRow
+                title="Start Maximized"
+                description="Open the desktop window maximized on startup."
+                control={
+                  <Switch
+                    checked={windowPrefs?.startMaximized ?? false}
+                    disabled={windowPrefsBusy}
+                    onCheckedChange={(checked) =>
+                      void handleUpdateWindowPref({startMaximized: checked})
+                    }
+                    aria-label="Start Maximized"
+                  />
+                }
+              />
+              <SettingRow
+                title="Start Minimized to Tray"
+                description="Launch silently in the background system tray without flashing the main window."
+                control={
+                  <Switch
+                    checked={windowPrefs?.startMinimized ?? false}
+                    disabled={windowPrefsBusy}
+                    onCheckedChange={(checked) =>
+                      void handleUpdateWindowPref({startMinimized: checked})
+                    }
+                    aria-label="Start Minimized to Tray"
+                  />
+                }
+              />
+              <SettingRow
+                title="Minimize to System Tray"
+                description="Hide the window to the tray when minimizing instead of keeping it in the taskbar."
+                control={
+                  <Switch
+                    checked={windowPrefs?.minimizeToTray ?? false}
+                    disabled={windowPrefsBusy}
+                    onCheckedChange={(checked) =>
+                      void handleUpdateWindowPref({minimizeToTray: checked})
+                    }
+                    aria-label="Minimize to System Tray"
+                  />
+                }
+              />
+              <SettingRow
+                title="Confirm Before Exit"
+                description="Show a confirmation dialog before exiting when closing the application window."
+                control={
+                  <Switch
+                    checked={windowPrefs?.confirmBeforeExit ?? false}
+                    disabled={windowPrefsBusy}
+                    onCheckedChange={(checked) =>
+                      void handleUpdateWindowPref({confirmBeforeExit: checked})
+                    }
+                    aria-label="Confirm Before Exit"
+                  />
+                }
+              />
+              <SettingRow
+                title="Window Controls"
+                description="Test desktop window minimize or maximize behavior directly."
+                control={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={!isTauriRuntime()}
+                      onClick={() => void desktopWindowService.minimizeWindow()}
+                    >
+                      <Minimize2 className="h-3.5 w-3.5" />
+                      Minimize
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={!isTauriRuntime()}
+                      onClick={() => void desktopWindowService.toggleMaximizeWindow()}
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" />
+                      Toggle Maximize
+                    </Button>
+                  </div>
+                }
+              />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Desktop Startup &amp; System Tray</CardTitle>
               <CardDescription>
                 Configure background execution, tray behavior, and OS startup integration for Ubuntu
                 Linux and Windows.
@@ -389,7 +666,13 @@ export function SettingsPage() {
                 control={
                   <div className="flex flex-wrap items-center gap-2">
                     <Select
-                      value={reminderSettings?.closeBehavior ?? 'minimize_to_tray'}
+                      value={
+                        windowPrefs
+                          ? windowPrefs.closeToTray
+                            ? 'minimize_to_tray'
+                            : 'exit'
+                          : (reminderSettings?.closeBehavior ?? 'minimize_to_tray')
+                      }
                       onValueChange={(value) => void handleCloseBehaviorChange(value)}
                     >
                       <SelectTrigger className="w-52" aria-label="When Closing Taskora">
@@ -510,6 +793,11 @@ export function SettingsPage() {
           </Card>
         </TabsContent>
 
+        {/* Keyboard Shortcuts */}
+        <TabsContent value="shortcuts" className="space-y-6">
+          <ShortcutSettingsSection />
+        </TabsContent>
+
         {/* Notifications */}
         <TabsContent value="notifications" className="space-y-6">
           <NotificationSettings />
@@ -549,65 +837,7 @@ export function SettingsPage() {
             </TabsContent>
 
             <TabsContent value="diagnostics" className="pt-4 space-y-6">
-              <Card>
-                <CardHeader className="flex flex-row items-start justify-between gap-4">
-                  <div>
-                    <CardTitle>Local SQLite Database Foundation</CardTitle>
-                    <CardDescription>
-                      Status returned from the Rust backend health check and OS-specific data
-                      directory resolver.
-                    </CardDescription>
-                  </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void refreshHealth()}
-                    disabled={isHealthLoading}
-                  >
-                    <RefreshCw className={cn('h-3.5 w-3.5', isHealthLoading && 'animate-spin')} />
-                    Refresh Diagnostics
-                  </Button>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {isHealthLoading ? (
-                    <LoadingIndicator label="Checking backend status..." />
-                  ) : healthError ? (
-                    <div className="rounded-lg border border-status-danger/30 bg-status-danger-subtle p-4 text-sm text-status-danger">
-                      {healthError}
-                    </div>
-                  ) : (
-                    health && (
-                      <div className="divide-y divide-border-subtle rounded-lg border border-border-default bg-surface-secondary/40">
-                        <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
-                          <span className="text-content-secondary">Runtime Environment</span>
-                          <span className="font-medium text-content-main">{health.platform}</span>
-                        </div>
-                        <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
-                          <span className="text-content-secondary">SQLite Connection</span>
-                          <Badge variant={health.sqliteInitialized ? 'success' : 'neutral'}>
-                            {health.sqliteInitialized ? 'Initialized' : 'Desktop Runtime Only'}
-                          </Badge>
-                        </div>
-                        <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
-                          <span className="text-content-secondary">Schema Version</span>
-                          <span className="font-mono text-xs text-content-main tabular-nums">
-                            v{health.schemaVersion || 9}
-                          </span>
-                        </div>
-                        <div className="flex flex-col gap-1 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-                          <span className="text-content-secondary shrink-0">Database Location</span>
-                          <span className="font-mono text-xs text-content-main break-all sm:text-right">
-                            {health.databasePath}
-                          </span>
-                        </div>
-                        <div className="px-4 py-3 text-xs leading-relaxed text-content-secondary">
-                          {health.message}
-                        </div>
-                      </div>
-                    )
-                  )}
-                </CardContent>
-              </Card>
+              <DiagnosticsSection />
             </TabsContent>
           </Tabs>
         </TabsContent>
@@ -618,8 +848,8 @@ export function SettingsPage() {
             <CardHeader>
               <CardTitle>About {APP_NAME}</CardTitle>
               <CardDescription>
-                Cross-platform desktop productivity workspace designed for Ubuntu Linux, Windows 10,
-                and Windows 11.
+                Cross-platform local-first desktop productivity workspace for Ubuntu Linux, Windows
+                10, and Windows 11.
               </CardDescription>
             </CardHeader>
             <CardContent className="pt-0">
@@ -646,15 +876,15 @@ export function SettingsPage() {
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
-                  <span className="text-content-secondary">Source Repository</span>
-                  <span className="text-xs text-content-muted">
-                    Repository link placeholder (local project)
+                  <span className="text-content-secondary">Privacy Architecture</span>
+                  <span className="text-xs text-content-main">
+                    100% offline local SQLite storage · Zero cloud accounts or telemetry
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
-                  <span className="text-content-secondary">License</span>
-                  <span className="text-xs text-content-secondary">
-                    MIT / Apache-2.0 (Placeholder)
+                  <span className="text-content-secondary">Supported Desktop Platforms</span>
+                  <span className="text-xs text-content-main">
+                    Ubuntu Linux 24.04+ · Windows 10 · Windows 11
                   </span>
                 </div>
               </div>

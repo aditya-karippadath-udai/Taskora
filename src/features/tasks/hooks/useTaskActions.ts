@@ -6,6 +6,7 @@ import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
 import {useUIStore} from '@/stores/uiStore';
 import {useSelectionStore} from '@/stores/selectionStore';
+import {toastWithUndo} from '@/features/undo/utils/undoToast';
 
 export function useTaskActions() {
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
@@ -36,12 +37,17 @@ export function useTaskActions() {
 
   const handleToggleComplete = async (task: Task) => {
     try {
+      const isRecurring = Boolean(task.isRecurring || task.recurrenceRuleId);
       if (task.status === 'completed') {
         await reopenTask(task.id);
-        toast.success(`Reopened "${task.title}"`);
+        toastWithUndo(`Reopened "${task.title}"`);
       } else {
         await completeTask(task.id);
-        toast.success(`Completed "${task.title}"`);
+        if (isRecurring) {
+          toast.success(`Completed "${task.title}"`);
+        } else {
+          toastWithUndo(`Completed "${task.title}"`);
+        }
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Unable to update task status.');
@@ -51,7 +57,7 @@ export function useTaskActions() {
   const handlePriorityChange = async (task: Task, priority: TaskPriority) => {
     try {
       await updateTask({id: task.id, priority});
-      toast.success(`Priority set to P${priority}`);
+      toastWithUndo(`Priority set to P${priority}`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Unable to update priority.');
     }
@@ -60,7 +66,7 @@ export function useTaskActions() {
   const handleDueDateChange = async (task: Task, dueDate: string | null) => {
     try {
       await updateTask({id: task.id, dueDate});
-      toast.success(dueDate ? `Scheduled for ${dueDate}` : 'Due date cleared');
+      toastWithUndo(dueDate ? `Scheduled for ${dueDate}` : 'Due date cleared');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Unable to update due date.');
     }
@@ -103,7 +109,7 @@ export function useTaskActions() {
     setDeleteTarget(null);
     try {
       await deleteTask(target.id);
-      toast.success(`Moved "${target.title}" to Trash`);
+      toastWithUndo(`Moved "${target.title}" to Trash`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Unable to move task to Trash.');
     }

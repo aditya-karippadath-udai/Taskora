@@ -40,6 +40,17 @@ import type {
 import {useDetailsPanelStore} from '@/stores/detailsPanelStore';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
 import {useLabelStore} from '@/features/labels/stores/labelStore';
+import {
+  recordTaskCompletedUndo,
+  recordTaskCreatedUndo,
+  recordTaskDeletedUndo,
+  recordTaskMovedUndo,
+  recordTaskReopenedUndo,
+  recordTaskRestoredUndo,
+  recordTasksReorderedUndo,
+  recordTaskUpdatedUndo,
+  registerUndoRefreshHooks,
+} from '@/features/undo/utils/undoRecorder';
 
 interface TaskStoreState {
   allTasks: Task[];
@@ -314,6 +325,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
 
   createTask: async (input) => {
     const created = await taskService.createTask(input);
+    recordTaskCreatedUndo(created);
     await get().refreshAllViews();
     if (created.parentTaskId) {
       await get().loadSubtasks(created.parentTaskId);
@@ -325,6 +337,9 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
   updateTask: async (input) => {
     const prev = await taskService.getTask(input.id).catch(() => null);
     const updated = await taskService.updateTask(input);
+    if (prev) {
+      recordTaskUpdatedUndo(prev, updated);
+    }
     await get().refreshAllViews();
     if (updated.parentTaskId) {
       await get().loadSubtasks(updated.parentTaskId);
@@ -337,6 +352,9 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
   applyNaturalLanguageUpdate: async (input) => {
     const prev = await taskService.getTask(input.taskId).catch(() => null);
     const updated = await naturalLanguageService.applyUpdate(input);
+    if (prev) {
+      recordTaskUpdatedUndo(prev, updated, `Natural-language update "${updated.title}"`);
+    }
     await get().refreshAllViews();
     if (updated.parentTaskId) {
       await get().loadSubtasks(updated.parentTaskId);
@@ -349,6 +367,9 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
   moveTaskToProject: async (taskId, projectId, sectionId = null) => {
     const prev = await taskService.getTask(taskId).catch(() => null);
     const moved = await taskService.moveTaskToProject(taskId, projectId, sectionId);
+    if (prev) {
+      recordTaskMovedUndo(prev, moved);
+    }
     await get().refreshAllViews();
     await get().loadTaskActivity(moved.id);
     await syncLoadedProjectsAndLabels([prev?.projectId, moved.projectId]);
@@ -356,7 +377,11 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
   },
 
   moveTaskToSection: async (taskId, sectionId) => {
+    const prev = await taskService.getTask(taskId).catch(() => null);
     const moved = await taskService.moveTaskToSection(taskId, sectionId);
+    if (prev) {
+      recordTaskMovedUndo(prev, moved);
+    }
     await get().refreshAllViews();
     await get().loadTaskActivity(moved.id);
     await syncLoadedProjectsAndLabels([moved.projectId]);
@@ -366,6 +391,9 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
   deleteTask: async (id) => {
     const existing = await taskService.getTask(id).catch(() => null);
     await taskService.deleteTask(id);
+    if (existing && !existing.deletedAt) {
+      recordTaskDeletedUndo(existing);
+    }
     await get().refreshAllViews();
     if (existing?.parentTaskId) {
       await get().loadSubtasks(existing.parentTaskId);
@@ -375,6 +403,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
 
   restoreTask: async (id) => {
     const restored = await taskService.restoreTask(id);
+    recordTaskRestoredUndo(restored);
     await get().refreshAllViews();
     if (restored.parentTaskId) {
       await get().loadSubtasks(restored.parentTaskId);
@@ -396,6 +425,9 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     const completed = isRecurring
       ? await recurrenceService.completeOccurrence(id)
       : await taskService.completeTask(id);
+    if (existing && !isRecurring) {
+      recordTaskCompletedUndo(existing);
+    }
     if (isRecurring) {
       await useRecurrenceStore.getState().refreshRules(true);
     }
@@ -409,7 +441,12 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
   },
 
   reopenTask: async (id) => {
+    const existing =
+      get().allTasks.find((t) => t.id === id) ?? (await taskService.getTask(id).catch(() => null));
     const reopened = await taskService.reopenTask(id);
+    if (existing) {
+      recordTaskReopenedUndo(existing);
+    }
     await get().refreshAllViews();
     if (reopened.parentTaskId) {
       await get().loadSubtasks(reopened.parentTaskId);
@@ -421,6 +458,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
 
   duplicateTask: async (id) => {
     const duplicated = await taskService.duplicateTask(id);
+    recordTaskCreatedUndo(duplicated);
     await get().refreshAllViews();
     await syncLoadedProjectsAndLabels([duplicated.projectId]);
     return duplicated;
@@ -428,12 +466,17 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
 
   createSubtask: async (input) => {
     const sub = await taskService.createSubtask(input);
+    recordTaskCreatedUndo(sub);
     await Promise.all([get().loadSubtasks(input.parentTaskId), get().refreshAllViews()]);
     return sub;
   },
 
   updateSubtask: async (input) => {
+    const prev = await taskService.getTask(input.id).catch(() => null);
     const updated = await taskService.updateSubtask(input);
+    if (prev) {
+      recordTaskUpdatedUndo(prev, updated);
+    }
     if (updated.parentTaskId) {
       await get().loadSubtasks(updated.parentTaskId);
     }
@@ -442,7 +485,19 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
   },
 
   reorderTasks: async (taskIds, parentTaskId = null) => {
+    const sourceList = parentTaskId
+      ? (get().subtasksByParent[parentTaskId] ?? [])
+      : get().allTasks.filter((t) => !t.deletedAt && !t.parentTaskId);
+    const idSet = new Set(taskIds);
+    const beforeIds = [...sourceList]
+      .filter((t) => idSet.has(t.id))
+      .sort((a, b) => a.position - b.position)
+      .map((t) => t.id);
+
     await taskService.reorderTasks({taskIds, parentTaskId});
+    if (beforeIds.length === taskIds.length && beforeIds.some((id, idx) => id !== taskIds[idx])) {
+      recordTasksReorderedUndo(beforeIds, [...taskIds], parentTaskId);
+    }
     if (parentTaskId) {
       await get().loadSubtasks(parentTaskId);
     }
@@ -601,3 +656,9 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     return result;
   },
 }));
+
+registerUndoRefreshHooks({
+  refreshTasks: () => useTaskStore.getState().refreshAllViews(),
+  refreshProjectsAndLabels: (projectIds = []) => syncLoadedProjectsAndLabels(projectIds),
+  loadSubtasks: (parentTaskId) => useTaskStore.getState().loadSubtasks(parentTaskId),
+});

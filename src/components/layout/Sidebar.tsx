@@ -76,24 +76,26 @@ import type {DeleteProjectMode, Project} from '@/features/projects/types/project
 import {FilterIcon} from '@/features/filters/components/FilterIcon';
 import {useFilterStore} from '@/features/filters/stores/filterStore';
 import {useSidebarStore, type SidebarCustomSection} from '@/stores/sidebarStore';
-import {useUIStore} from '@/stores/uiStore';
+import {useShortcutStore} from '@/stores/shortcutStore';
+import {clampSidebarWidth, useUIStore} from '@/stores/uiStore';
 import {useTaskStore} from '@/features/tasks/stores/taskStore';
 import {useProjectStore} from '@/features/projects/stores/projectStore';
 import {useLabelStore} from '@/features/labels/stores/labelStore';
+import {resolveQuickAddContextFromLocation} from '@/utils/quickAddContext';
 
 interface SidebarNavEntry {
   label: string;
   path: string;
   icon: typeof Inbox;
-  shortcut?: string;
+  shortcutId?: 'nav-inbox' | 'nav-today' | 'nav-upcoming' | 'nav-anytime';
 }
 
 const MAIN_NAV_ITEMS: SidebarNavEntry[] = [
   {label: 'Dashboard', path: '/', icon: LayoutDashboard},
-  {label: 'Inbox', path: '/inbox', icon: Inbox, shortcut: 'Ctrl+1'},
-  {label: 'Today', path: '/today', icon: CalendarDays, shortcut: 'Ctrl+2'},
-  {label: 'Upcoming', path: '/upcoming', icon: CalendarRange, shortcut: 'Ctrl+3'},
-  {label: 'Anytime', path: '/anytime', icon: Layers, shortcut: 'Ctrl+4'},
+  {label: 'Inbox', path: '/inbox', icon: Inbox, shortcutId: 'nav-inbox'},
+  {label: 'Today', path: '/today', icon: CalendarDays, shortcutId: 'nav-today'},
+  {label: 'Upcoming', path: '/upcoming', icon: CalendarRange, shortcutId: 'nav-upcoming'},
+  {label: 'Anytime', path: '/anytime', icon: Layers, shortcutId: 'nav-anytime'},
   {label: 'Completed', path: '/completed', icon: CheckCircle2},
 ];
 
@@ -273,6 +275,9 @@ export function Sidebar() {
   const openAddProject = useUIStore((state) => state.openAddProject);
   const openHelp = useUIStore((state) => state.openHelp);
   const compactMode = useUIStore((state) => state.compactMode);
+  const sidebarWidth = useUIStore((state) => state.sidebarWidth);
+  const setSidebarWidth = useUIStore((state) => state.setSidebarWidth);
+  const getComboLabel = useShortcutStore((state) => state.getComboLabel);
 
   const inboxCount = useTaskStore((state) => state.inboxTasks.length);
   const todayCount = useTaskStore(
@@ -364,14 +369,51 @@ export function Sidebar() {
   };
 
   const activeLabelParam = new URLSearchParams(location.search).get('selected');
+  const quickAddShortcut = getComboLabel('quick-add');
+  const settingsShortcut = getComboLabel('nav-settings');
+  const resolvedSidebarWidth = isCollapsed ? 68 : clampSidebarWidth(sidebarWidth);
+
+  const handleContextualQuickAdd = () => {
+    const ctx = resolveQuickAddContextFromLocation(
+      location.pathname,
+      location.search,
+      projects,
+      labels,
+    );
+    openQuickAdd(
+      ctx.defaultDueDate,
+      ctx.defaultProjectId,
+      ctx.defaultSectionId,
+      null,
+      ctx.defaultLabelIds,
+      ctx.contextLabel,
+    );
+  };
+
+  const handleResizePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (isCollapsed) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = resolvedSidebarWidth;
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      setSidebarWidth(startWidth + (moveEvent.clientX - startX));
+    };
+
+    const handleUp = () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+  };
 
   return (
     <aside
       aria-label="Primary workspace navigation"
-      className={cn(
-        'flex h-full shrink-0 flex-col border-r border-border-default bg-surface-sidebar transition-[width] duration-200 ease-out overflow-hidden',
-        isCollapsed ? 'w-[68px]' : 'w-[260px]',
-      )}
+      style={{width: `${resolvedSidebarWidth}px`}}
+      className="relative flex h-full shrink-0 flex-col border-r border-border-default bg-surface-sidebar transition-[width] duration-200 ease-out overflow-hidden"
     >
       {/* Top Brand & Collapse Controls */}
       <div
@@ -413,10 +455,10 @@ export function Sidebar() {
 
       {/* Quick Add Button */}
       <div className="shrink-0 px-3 pt-3 pb-2">
-        <CollapsedTooltip enabled={isCollapsed} label="Quick Add" shortcut="Ctrl+N">
+        <CollapsedTooltip enabled={isCollapsed} label="Quick Add" shortcut={quickAddShortcut}>
           <button
             type="button"
-            onClick={() => openQuickAdd(null)}
+            onClick={handleContextualQuickAdd}
             className={cn(
               'flex w-full items-center rounded-lg bg-accent-primary text-accent-primary-foreground font-medium text-sm transition-colors duration-150 hover:bg-accent-primary-hover cursor-pointer whitespace-nowrap',
               isCollapsed ? 'h-9 justify-center px-0' : 'h-9 justify-between px-3',
@@ -426,7 +468,9 @@ export function Sidebar() {
               <Plus className="h-4 w-4 shrink-0" />
               {!isCollapsed && <span>Quick Add</span>}
             </span>
-            {!isCollapsed && <span className="font-mono text-[11px] opacity-80">Ctrl+N</span>}
+            {!isCollapsed && (
+              <span className="font-mono text-[11px] opacity-80">{quickAddShortcut}</span>
+            )}
           </button>
         </CollapsedTooltip>
       </div>
@@ -437,13 +481,14 @@ export function Sidebar() {
           const Icon = item.icon;
           const isActive =
             item.path === '/' ? location.pathname === '/' : location.pathname.startsWith(item.path);
+          const shortcutLabel = item.shortcutId ? getComboLabel(item.shortcutId) : undefined;
 
           return (
             <CollapsedTooltip
               key={item.path}
               enabled={isCollapsed}
               label={item.label}
-              shortcut={item.shortcut}
+              shortcut={shortcutLabel}
             >
               <NavLink
                 to={item.path}
@@ -474,9 +519,9 @@ export function Sidebar() {
                         {navCounts[item.path]}
                       </span>
                     )}
-                    {item.shortcut && (
+                    {shortcutLabel && (
                       <span className="font-mono text-[11px] text-content-muted opacity-0 transition-opacity group-hover:opacity-100">
-                        {item.shortcut}
+                        {shortcutLabel}
                       </span>
                     )}
                   </span>
@@ -954,7 +999,7 @@ export function Sidebar() {
           </NavLink>
         </CollapsedTooltip>
 
-        <CollapsedTooltip enabled={isCollapsed} label="Settings" shortcut="Ctrl+,">
+        <CollapsedTooltip enabled={isCollapsed} label="Settings" shortcut={settingsShortcut}>
           <NavLink
             to="/settings"
             className={cn(
@@ -1047,6 +1092,29 @@ export function Sidebar() {
         }}
         onConfirm={handleDeleteConfirm}
       />
+
+      {!isCollapsed && (
+        <div
+          role="separator"
+          tabIndex={0}
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          aria-valuemin={220}
+          aria-valuemax={340}
+          aria-valuenow={resolvedSidebarWidth}
+          onPointerDown={handleResizePointerDown}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              setSidebarWidth(resolvedSidebarWidth + 12);
+            } else if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              setSidebarWidth(resolvedSidebarWidth - 12);
+            }
+          }}
+          className="absolute inset-y-0 right-0 w-1 cursor-col-resize hover:bg-accent-primary/40 focus-visible:bg-accent-primary transition-colors"
+        />
+      )}
     </aside>
   );
 }
