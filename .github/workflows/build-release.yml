@@ -1,0 +1,415 @@
+name: Build & Release Taskora
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    name: Build Linux (.deb)
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Read and validate application version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          TAURI_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          CARGO_VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' src-tauri/Cargo.toml | head -n 1)
+
+          echo "package.json version: ${PKG_VERSION}"
+          echo "tauri.conf.json version: ${TAURI_VERSION}"
+          echo "Cargo.toml version: ${CARGO_VERSION}"
+
+          if [ "${PKG_VERSION}" != "${TAURI_VERSION}" ] || [ "${TAURI_VERSION}" != "${CARGO_VERSION}" ]; then
+            echo "::error::Version mismatch detected across package.json (${PKG_VERSION}), src-tauri/tauri.conf.json (${TAURI_VERSION}), and src-tauri/Cargo.toml (${CARGO_VERSION})."
+            exit 1
+          fi
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_VERSION="${GITHUB_REF_NAME#v}"
+            if [ "${TAG_VERSION}" != "${TAURI_VERSION}" ]; then
+              echo "::warning::Git tag (${GITHUB_REF_NAME}) differs from configured application version (${TAURI_VERSION}). Installer filenames will use ${TAURI_VERSION}."
+            fi
+          fi
+
+          echo "app_version=${TAURI_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "APP_VERSION=${TAURI_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Install Tauri v2 Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            curl \
+            wget \
+            file \
+            pkg-config \
+            libssl-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Install npm dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Set up Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+          components: rustfmt
+
+      - name: Cache Rust dependencies and target artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          prefix-key: linux-x64-v1
+
+      - name: Validate TypeScript types
+        run: npm run lint
+
+      - name: Run ESLint
+        id: eslint
+        continue-on-error: true
+        run: npm run lint:eslint
+
+      - name: Report ESLint status if non-zero
+        if: steps.eslint.outcome == 'failure'
+        run: echo "::warning::ESLint reported issues (see step log). Continuing because typescript-eslint v8 does not yet support TypeScript 7.0."
+
+      - name: Run frontend unit tests
+        run: npm run test
+
+      - name: Build frontend production bundle
+        run: npm run build
+
+      - name: Check Rust formatting
+        id: rustfmt
+        continue-on-error: true
+        working-directory: src-tauri
+        run: cargo fmt --all -- --check
+
+      - name: Report Rust formatting status if non-zero
+        if: steps.rustfmt.outcome == 'failure'
+        run: echo "::warning::cargo fmt --check detected formatting differences in src-tauri. Run 'cargo fmt --all' in src-tauri locally to format."
+
+      - name: Check Rust compilation
+        working-directory: src-tauri
+        run: cargo check --all-targets
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build Linux .deb installer
+        run: npm run tauri build -- --bundles deb
+
+      - name: Verify and stage Linux .deb installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEB_DIR="src-tauri/target/release/bundle/deb"
+          if [ ! -d "$DEB_DIR" ]; then
+            echo "::error::Expected Linux bundle directory does not exist: ${DEB_DIR}"
+            exit 1
+          fi
+
+          mkdir -p dist-artifacts/linux
+          mapfile -t DEB_FILES < <(find "$DEB_DIR" -maxdepth 1 -type f -name '*.deb' | sort)
+          if [ "${#DEB_FILES[@]}" -eq 0 ]; then
+            echo "::error::No .deb installer generated under ${DEB_DIR}"
+            exit 1
+          fi
+
+          {
+            echo "### Linux Build Summary (v${APP_VERSION})"
+            echo ""
+            echo "| Installer | Size (bytes) | SHA-256 |"
+            echo "| --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for src_file in "${DEB_FILES[@]}"; do
+            if [ ! -s "$src_file" ]; then
+              echo "::error::Generated .deb installer is empty: ${src_file}"
+              exit 1
+            fi
+            base_name=$(basename "$src_file")
+            if [[ "$base_name" != *"${APP_VERSION}"* ]]; then
+              dest_name="${base_name%.deb}_${APP_VERSION}.deb"
+            else
+              dest_name="$base_name"
+            fi
+            dest_file="dist-artifacts/linux/${dest_name}"
+            cp -f "$src_file" "$dest_file"
+            file_size=$(stat -c%s "$dest_file")
+            file_sha=$(sha256sum "$dest_file" | awk '{print $1}')
+            echo "Staged Linux installer: ${dest_name} (${file_size} bytes)"
+            echo "| \`${dest_name}\` | \`${file_size}\` | \`${file_sha}\` |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload Linux .deb installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: taskora-linux-deb
+          path: dist-artifacts/linux/*.deb
+          retention-days: 30
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (.exe)
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Read and validate application version
+        id: version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkgVersion = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $tauriVersion = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $cargoToml = Get-Content -Raw src-tauri/Cargo.toml
+          if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
+            $cargoVersion = $Matches[1]
+          } else {
+            Write-Error "Could not read version from src-tauri/Cargo.toml"
+            exit 1
+          }
+
+          Write-Host "package.json version: $pkgVersion"
+          Write-Host "tauri.conf.json version: $tauriVersion"
+          Write-Host "Cargo.toml version: $cargoVersion"
+
+          if ($pkgVersion -ne $tauriVersion -or $tauriVersion -ne $cargoVersion) {
+            Write-Host "::error::Version mismatch detected across package.json ($pkgVersion), src-tauri/tauri.conf.json ($tauriVersion), and src-tauri/Cargo.toml ($cargoVersion)."
+            exit 1
+          }
+
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $tagVersion = $env:GITHUB_REF_NAME.TrimStart('v')
+            if ($tagVersion -ne $tauriVersion) {
+              Write-Host "::warning::Git tag ($env:GITHUB_REF_NAME) differs from configured application version ($tauriVersion). Installer filenames will use $tauriVersion."
+            }
+          }
+
+          "app_version=$tauriVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "APP_VERSION=$tauriVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Install npm dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Set up MSVC build environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Set up Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt
+
+      - name: Cache Rust dependencies and target artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          prefix-key: windows-x64-v1
+
+      - name: Validate TypeScript types
+        run: npm run lint
+
+      - name: Run ESLint
+        id: eslint
+        continue-on-error: true
+        run: npm run lint:eslint
+
+      - name: Report ESLint status if non-zero
+        if: steps.eslint.outcome == 'failure'
+        shell: pwsh
+        run: Write-Host "::warning::ESLint reported issues (see step log). Continuing because typescript-eslint v8 does not yet support TypeScript 7.0."
+
+      - name: Run frontend unit tests
+        run: npm run test
+
+      - name: Build frontend production bundle
+        run: npm run build
+
+      - name: Check Rust formatting
+        id: rustfmt
+        continue-on-error: true
+        working-directory: src-tauri
+        run: cargo fmt --all -- --check
+
+      - name: Report Rust formatting status if non-zero
+        if: steps.rustfmt.outcome == 'failure'
+        shell: pwsh
+        run: Write-Host "::warning::cargo fmt --check detected formatting differences in src-tauri. Run 'cargo fmt --all' in src-tauri locally to format."
+
+      - name: Check Rust compilation
+        working-directory: src-tauri
+        run: cargo check --all-targets
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build Windows NSIS (.exe) installer
+        run: npm run tauri build -- --bundles nsis
+
+      - name: Verify and stage Windows .exe installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsisDir = "src-tauri/target/release/bundle/nsis"
+          if (-not (Test-Path $nsisDir)) {
+            Write-Host "::error::Expected Windows NSIS bundle directory does not exist: $nsisDir"
+            exit 1
+          }
+
+          $exeFiles = Get-ChildItem -Path $nsisDir -Filter "*.exe" -File | Sort-Object Name
+          if (-not $exeFiles -or $exeFiles.Count -eq 0) {
+            Write-Host "::error::No .exe installer generated under $nsisDir"
+            exit 1
+          }
+
+          New-Item -ItemType Directory -Force -Path "dist-artifacts/windows" | Out-Null
+
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Windows Build Summary (v$env:APP_VERSION)`n"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "| Installer | Size (bytes) | SHA-256 |"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "| --- | --- | --- |"
+
+          foreach ($file in $exeFiles) {
+            if ($file.Length -le 0) {
+              Write-Host "::error::Generated .exe installer is empty: $($file.FullName)"
+              exit 1
+            }
+            $baseName = $file.Name
+            if ($baseName -notlike "*$env:APP_VERSION*") {
+              $stem = [System.IO.Path]::GetFileNameWithoutExtension($baseName)
+              $destName = "${stem}_$env:APP_VERSION.exe"
+            } else {
+              $destName = $baseName
+            }
+            $destPath = Join-Path "dist-artifacts/windows" $destName
+            Copy-Item -Path $file.FullName -Destination $destPath -Force
+            $size = (Get-Item $destPath).Length
+            $sha = (Get-FileHash -Path $destPath -Algorithm SHA256).Hash.ToLower()
+            Write-Host "Staged Windows installer: $destName ($size bytes)"
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "| ``$destName`` | ``$size`` | ``$sha`` |"
+          }
+
+      - name: Upload Windows .exe installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: taskora-windows-exe
+          path: dist-artifacts/windows/*.exe
+          retention-days: 30
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-22.04
+    needs: [build-linux, build-windows]
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    permissions:
+      contents: write
+    steps:
+      - name: Download Linux .deb installer
+        uses: actions/download-artifact@v4
+        with:
+          name: taskora-linux-deb
+          path: release-assets/linux
+
+      - name: Download Windows .exe installer
+        uses: actions/download-artifact@v4
+        with:
+          name: taskora-windows-exe
+          path: release-assets/windows
+
+      - name: Verify downloaded installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets/all
+          find release-assets/linux -type f -name '*.deb' -exec cp -vf {} release-assets/all/ \;
+          find release-assets/windows -type f -name '*.exe' -exec cp -vf {} release-assets/all/ \;
+
+          DEB_COUNT=$(find release-assets/all -maxdepth 1 -type f -name '*.deb' | wc -l)
+          EXE_COUNT=$(find release-assets/all -maxdepth 1 -type f -name '*.exe' | wc -l)
+
+          if [ "$DEB_COUNT" -eq 0 ]; then
+            echo "::error::Linux .deb installer is missing; aborting release."
+            exit 1
+          fi
+          if [ "$EXE_COUNT" -eq 0 ]; then
+            echo "::error::Windows .exe installer is missing; aborting release."
+            exit 1
+          fi
+
+          {
+            echo "## GitHub Release Assets (${GITHUB_REF_NAME})"
+            echo ""
+            echo "| File | Size (bytes) | SHA-256 |"
+            echo "| --- | --- | --- |"
+            for asset in release-assets/all/*; do
+              [ -f "$asset" ] || continue
+              SIZE=$(stat -c%s "$asset")
+              SHA=$(sha256sum "$asset" | awk '{print $1}')
+              echo "| \`$(basename "$asset")\` | \`${SIZE}\` | \`${SHA}\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Taskora ${{ github.ref_name }}
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/all/*.deb
+            release-assets/all/*.exe
