@@ -83,10 +83,25 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Verify react-is and React dependency tree
+      - name: Verify dependencies and Linux native bindings
+        shell: bash
         run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm ls vite vitest rolldown
           npm ls react react-dom recharts react-is
-          node -e "console.log('Resolved react-is:', require.resolve('react-is'))"
+          if ! npm ls @rolldown/binding-linux-x64-gnu; then
+            echo "::error::Missing required Linux x64 Rolldown native binding (@rolldown/binding-linux-x64-gnu). Regenerate package-lock.json cleanly without omitting optional dependencies."
+            exit 1
+          fi
+          node -e "
+            console.log('Resolved react-is:', require.resolve('react-is'));
+            console.log('Resolved @rolldown/binding-linux-x64-gnu:', require.resolve('@rolldown/binding-linux-x64-gnu/package.json'));
+            console.log('Resolved @tailwindcss/oxide-linux-x64-gnu:', require.resolve('@tailwindcss/oxide-linux-x64-gnu/package.json'));
+            console.log('Resolved lightningcss-linux-x64-gnu:', require.resolve('lightningcss-linux-x64-gnu/package.json'));
+            console.log('Resolved @tauri-apps/cli-linux-x64-gnu:', require.resolve('@tauri-apps/cli-linux-x64-gnu/package.json'));
+          "
 
       - name: Set up Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -243,11 +258,30 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Verify react-is and React dependency tree
+      - name: Verify dependencies and Windows native bindings
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          node --version
+          npm --version
+          npm ls vite vitest rolldown
           npm ls react react-dom recharts react-is
-          node -e "console.log('Resolved react-is:', require.resolve('react-is'))"
+          npm ls "@rolldown/binding-win32-x64-msvc"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::Missing required Windows x64 Rolldown native binding (@rolldown/binding-win32-x64-msvc). Regenerate package-lock.json cleanly without omitting optional dependencies."
+            exit 1
+          }
+          node -e "
+            console.log('Resolved react-is:', require.resolve('react-is'));
+            console.log('Resolved @rolldown/binding-win32-x64-msvc:', require.resolve('@rolldown/binding-win32-x64-msvc/package.json'));
+            console.log('Resolved @tailwindcss/oxide-win32-x64-msvc:', require.resolve('@tailwindcss/oxide-win32-x64-msvc/package.json'));
+            console.log('Resolved lightningcss-win32-x64-msvc:', require.resolve('lightningcss-win32-x64-msvc/package.json'));
+            console.log('Resolved @tauri-apps/cli-win32-x64-msvc:', require.resolve('@tauri-apps/cli-win32-x64-msvc/package.json'));
+          "
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::One or more Windows x64 native bindings failed resolution."
+            exit 1
+          }
 
       - name: Set up MSVC build environment
         uses: ilammy/msvc-dev-cmd@v1
