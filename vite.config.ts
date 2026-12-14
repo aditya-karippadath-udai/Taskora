@@ -19,8 +19,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -30,7 +30,45 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, 'src'),
+        '@': path.resolve(import.meta.dirname, 'src'),
+      },
+    },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'd3-vendor',
+                test: /[\\/]node_modules[\\/](d3-|victory-vendor)/,
+              },
+              {
+                name: 'recharts-vendor',
+                test: /[\\/]node_modules[\\/](recharts|@reduxjs[\\/]toolkit|react-redux)/,
+              },
+              {
+                name: 'radix-ui',
+                test: /[\\/]node_modules[\\/]@radix-ui[\\/]/,
+              },
+              {
+                name: 'dnd-kit',
+                test: /[\\/]node_modules[\\/]@dnd-kit[\\/]/,
+              },
+              {
+                name: 'motion-vendor',
+                test: /[\\/]node_modules[\\/](motion|framer-motion)/,
+              },
+              {
+                name: 'lucide-icons',
+                test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+              },
+              {
+                name: 'react-vendor',
+                test: /[\\/]node_modules[\\/](react|react-dom|react-is|react-router|react-router-dom|scheduler)/,
+              },
+            ],
+          },
+        },
       },
     },
     server: {

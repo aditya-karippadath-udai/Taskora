@@ -81,7 +81,12 @@ jobs:
           cache-dependency-path: package-lock.json
 
       - name: Install npm dependencies
-        run: npm ci --legacy-peer-deps
+        run: npm ci
+
+      - name: Verify react-is and React dependency tree
+        run: |
+          npm ls react react-dom recharts react-is
+          node -e "console.log('Resolved react-is:', require.resolve('react-is'))"
 
       - name: Set up Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -105,7 +110,7 @@ jobs:
 
       - name: Report ESLint status if non-zero
         if: steps.eslint.outcome == 'failure'
-        run: echo "::warning::ESLint reported issues (see step log). Continuing because typescript-eslint v8 does not yet support TypeScript 7.0."
+        run: echo "::warning::ESLint reported pre-existing findings in earlier phases (see step log). Continuing while TypeScript, tests, and Vite build remain strictly enforced."
 
       - name: Run frontend unit tests
         run: npm run test
@@ -236,7 +241,13 @@ jobs:
           cache-dependency-path: package-lock.json
 
       - name: Install npm dependencies
-        run: npm ci --legacy-peer-deps
+        run: npm ci
+
+      - name: Verify react-is and React dependency tree
+        shell: pwsh
+        run: |
+          npm ls react react-dom recharts react-is
+          node -e "console.log('Resolved react-is:', require.resolve('react-is'))"
 
       - name: Set up MSVC build environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -266,7 +277,7 @@ jobs:
       - name: Report ESLint status if non-zero
         if: steps.eslint.outcome == 'failure'
         shell: pwsh
-        run: Write-Host "::warning::ESLint reported issues (see step log). Continuing because typescript-eslint v8 does not yet support TypeScript 7.0."
+        run: Write-Host "::warning::ESLint reported pre-existing findings in earlier phases (see step log). Continuing while TypeScript, tests, and Vite build remain strictly enforced."
 
       - name: Run frontend unit tests
         run: npm run test

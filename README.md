@@ -152,10 +152,8 @@ taskora/
    ```bash
    git clone <your-repo-url>
    cd taskora
-   npm ci --legacy-peer-deps
+   npm ci
    ```
-
-   > **Why `--legacy-peer-deps`?** The workspace uses `typescript@^7.0.2` and `esbuild@^0.25.0`, which have narrower peer-dependency ranges declared by `typescript-eslint@^8.74.0` and `vite@^8.3.0`. Using `--legacy-peer-deps` ensures clean resolution with `npm ci` and `npm install`.
 
 2. **Start the full Tauri desktop app in dev mode (with hot-reloading Vite frontend):**
 
@@ -176,7 +174,7 @@ Run these commands from the repository root on **Ubuntu Linux**:
 1. **Install dependencies (first time only):**
 
    ```bash
-   npm ci --legacy-peer-deps
+   npm ci
    ```
 
 2. **(Recommended) Run validation checks before packaging:**
@@ -231,7 +229,7 @@ Run these commands from the repository root in **PowerShell** on **Windows 10 / 
 1. **Install dependencies:**
 
    ```powershell
-   npm ci --legacy-peer-deps
+   npm ci
    ```
 
 2. **(Optional) Validate frontend and Rust tests:**
@@ -297,20 +295,20 @@ The repository includes [`.github/workflows/build-release.yml`](.github/workflow
 
 ## Scripts & Testing Reference
 
-| Command                                     | Purpose                                                                              |
-| :------------------------------------------ | :----------------------------------------------------------------------------------- |
-| `npm run dev`                               | Start Vite frontend dev server on `http://localhost:3000`                            |
-| `npm run build`                             | Build production frontend assets into `dist/`                                        |
-| `npm run lint`                              | Run strict TypeScript type check (`tsc --noEmit`)                                    |
-| `npm run lint:eslint`                       | Run ESLint _(informational in CI while `typescript-eslint` v8 lacks TS 7.0 support)_ |
-| `npm run format:check`                      | Check formatting with Prettier                                                       |
-| `npm run format:write`                      | Format files with Prettier                                                           |
-| `npm test`                                  | Run Vitest frontend & storage parity suite                                           |
-| `npm run tauri dev`                         | Launch Tauri v2 desktop app in development mode                                      |
-| `npm run tauri build -- --bundles deb`      | Build Ubuntu `.deb` package                                                          |
-| `npm run tauri build -- --bundles nsis`     | Build Windows `.exe` NSIS installer                                                  |
-| `cd src-tauri && cargo check --all-targets` | Check Rust backend compilation                                                       |
-| `cd src-tauri && cargo test`                | Run Rust unit & SQLite integration tests                                             |
+| Command                                     | Purpose                                                                           |
+| :------------------------------------------ | :-------------------------------------------------------------------------------- |
+| `npm run dev`                               | Start Vite frontend dev server on `http://localhost:3000`                         |
+| `npm run build`                             | Build production frontend assets into `dist/`                                     |
+| `npm run lint`                              | Run strict TypeScript type check (`tsc --noEmit`)                                 |
+| `npm run lint:eslint`                       | Run ESLint _(informational in CI while pre-existing hooks findings are resolved)_ |
+| `npm run format:check`                      | Check formatting with Prettier                                                    |
+| `npm run format:write`                      | Format files with Prettier                                                        |
+| `npm test`                                  | Run Vitest frontend & storage parity suite                                        |
+| `npm run tauri dev`                         | Launch Tauri v2 desktop app in development mode                                   |
+| `npm run tauri build -- --bundles deb`      | Build Ubuntu `.deb` package                                                       |
+| `npm run tauri build -- --bundles nsis`     | Build Windows `.exe` NSIS installer                                               |
+| `cd src-tauri && cargo check --all-targets` | Check Rust backend compilation                                                    |
+| `cd src-tauri && cargo test`                | Run Rust unit & SQLite integration tests                                          |
 
 ---
 
@@ -327,7 +325,7 @@ The repository includes [`.github/workflows/build-release.yml`](.github/workflow
 
 ## Troubleshooting
 
-- **`npm ci` fails with `ERESOLVE`:** Always pass `--legacy-peer-deps` (`npm ci --legacy-peer-deps`) due to the template's `typescript@^7.0.2` / `typescript-eslint@^8.74.0` and `esbuild@^0.25.0` / `vite@^8.3.0` peer ranges.
+- **Clean dependency installation:** Use `npm ci` (never `--legacy-peer-deps`) so peer dependencies such as `react-is` (required by `recharts`) are installed cleanly.
 - **Ubuntu build fails looking for `webkit2gtk-4.1` or `ayatana-appindicator3`:** Re-run the `apt-get install` command in [Prerequisites](#ubuntu-linux-2204--2404). Note that Tauri v2 targets `libwebkit2gtk-4.1-dev` (not `4.0`).
 - **Ubuntu GNOME system tray icon does not appear:** Modern GNOME hides legacy AppIndicator tray icons unless the **AppIndicator and KStatusNotifierItem Support** GNOME Shell extension is enabled (`gnome-shell-extension-appindicator`).
 - **Windows build fails with `link.exe` not found or SQLite C compile errors:** Ensure **Desktop development with C++** (MSVC x64) is installed and run from a fresh terminal (or _x64 Native Tools Command Prompt for VS_).
