@@ -257,6 +257,10 @@ pub fn evaluate_goal_with_progress(
                 GoalStatus::Missed
             };
             let remaining_value = (snapshot.target_value - snapshot.actual_value).max(0.0);
+            let explanation = format!(
+                "Historical snapshot preserved for {} ({:.1} / {:.1})",
+                window.label, snapshot.actual_value, snapshot.target_value
+            );
             return Ok(GoalWithProgress {
                 goal: goal.clone(),
                 period_start: snapshot.period_start,
@@ -268,10 +272,7 @@ pub fn evaluate_goal_with_progress(
                 status,
                 is_completed: snapshot.is_completed,
                 period_label: window.label,
-                explanation: format!(
-                    "Historical snapshot preserved for {} ({:.1} / {:.1})",
-                    window.label, snapshot.actual_value, snapshot.target_value
-                ),
+                explanation,
                 calculated_at: snapshot.calculated_at,
             });
         }

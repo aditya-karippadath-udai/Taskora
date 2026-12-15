@@ -400,6 +400,7 @@ pub fn update_recurrence_rule(
         )
         .map_err(TaskServiceError::Validation)?;
 
+        rule.rule_summary = format_rule_summary(&spec);
         rule.frequency = spec.frequency;
         rule.interval = spec.interval;
         rule.start_date = spec.start_date.format("%Y-%m-%d").to_string();
@@ -412,7 +413,6 @@ pub fn update_recurrence_rule(
         rule.weekday_of_month = spec.weekday_of_month;
         rule.monthly_policy = spec.monthly_policy;
         rule.end_condition = spec.end_condition;
-        rule.rule_summary = format_rule_summary(&spec);
 
         let schedule_changed = (
             rule.frequency,
