@@ -776,6 +776,7 @@ mod tests {
                 section_id: Some(sec.id.clone()),
                 subtasks: Some(vec!["Drag cards".to_string()]),
                 label_ids: None,
+                reminders: None,
             },
         )
         .expect("task");
@@ -829,6 +830,7 @@ mod tests {
                 section_id: None,
                 subtasks: None,
                 label_ids: None,
+                reminders: None,
             },
         )
         .expect("root A");
@@ -863,6 +865,7 @@ mod tests {
                 section_id: None,
                 subtasks: None,
                 label_ids: None,
+                reminders: None,
             },
         )
         .expect("root A2");
@@ -898,6 +901,7 @@ mod tests {
                 section_id: None,
                 subtasks: None,
                 label_ids: None,
+                reminders: None,
             },
         )
         .expect("task B");
@@ -950,6 +954,7 @@ mod tests {
                 section_id: Some(sections[0].id.clone()),
                 subtasks: None,
                 label_ids: None,
+                reminders: None,
             },
         );
         assert!(bad_task.is_err());
@@ -993,6 +998,7 @@ mod tests {
                 section_id: Some(sections[2].id.clone()),
                 subtasks: None,
                 label_ids: Some(vec![label.id.clone()]),
+                reminders: None,
             },
         )
         .expect("labeled task");

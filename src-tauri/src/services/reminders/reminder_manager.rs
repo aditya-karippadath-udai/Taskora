@@ -11,7 +11,7 @@ use crate::models::{
     UpcomingRemindersQuery, UpdateNotificationSettingsInput, UpdateReminderInput,
 };
 use crate::services::reminders::reminder_calculator;
-use crate::services::task_service::{self, TaskServiceError};
+use crate::services::task_service::TaskServiceError;
 
 fn validate_settings_values(settings: &NotificationSettings) -> Result<(), TaskServiceError> {
     reminder_calculator::parse_hhmm(&settings.default_reminder_time, "Default reminder time")
@@ -458,7 +458,7 @@ pub fn get_notification_settings_on_conn(
 }
 
 pub fn get_notification_settings(db: &DatabaseState) -> Result<NotificationSettings, TaskServiceError> {
-    db.with_connection(get_notification_settings_on_conn)
+    db.with_connection(|conn| get_notification_settings_on_conn(conn))
 }
 
 pub fn update_notification_settings(

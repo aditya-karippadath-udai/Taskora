@@ -162,6 +162,14 @@ pub fn select_archived_projects(conn: &Connection) -> rusqlite::Result<Vec<Proje
     rows.collect()
 }
 
+pub fn select_projects(conn: &Connection, archived: bool) -> rusqlite::Result<Vec<Project>> {
+    if archived {
+        select_archived_projects(conn)
+    } else {
+        select_active_projects(conn)
+    }
+}
+
 pub fn select_recent_projects(conn: &Connection, limit: i64) -> rusqlite::Result<Vec<Project>> {
     let sql = format!(
         "SELECT {PROJECT_SELECT_COLUMNS}

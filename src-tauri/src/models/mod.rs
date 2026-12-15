@@ -89,11 +89,11 @@ pub use project::{
     UpdateSectionInput,
 };
 pub use recurrence::{
-    CreateRecurrenceRuleInput, DeleteOccurrenceInput, EditOccurrenceInput, EndCondition,
-    GenerationResult, MonthlyPolicy, ParsedRecurrence, RecurrenceEditScope, RecurrenceFrequency,
-    RecurrencePreviewRequest, RecurrencePreviewResponse, RecurrenceRule, RecurrenceStatus,
-    RescheduleOccurrenceInput, SeriesOccurrenceItem, SeriesOccurrencesResponse,
-    TaskRecurrenceLink, UpdateRecurrenceRuleInput,
+    CreateRecurrenceRuleInput, CreateRecurrenceRuleResponse, DeleteOccurrenceInput,
+    EditOccurrenceInput, EndCondition, GenerationResult, MonthlyPolicy, ParsedRecurrence,
+    RecurrenceEditScope, RecurrenceFrequency, RecurrencePreviewRequest, RecurrencePreviewResponse,
+    RecurrenceRule, RecurrenceStatus, RescheduleOccurrenceInput, SeriesOccurrenceItem,
+    SeriesOccurrencesResponse, TaskRecurrenceLink, UpdateRecurrenceRuleInput,
 };
 pub use reminder::{
     CreateReminderInput, Reminder, ReminderStatus, ReminderTemplate, ReminderType,

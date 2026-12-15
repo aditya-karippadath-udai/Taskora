@@ -416,6 +416,8 @@ mod tests {
         let resumed = reminder_manager::resume_all_notifications(&db).unwrap();
         assert!(!resumed.notifications_paused);
 
-        let _ = db.with_connection(|conn| reminder_queries::select_notification_settings(conn));
+        let _ = db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
+            Ok(reminder_queries::select_notification_settings(conn)?)
+        });
     }
 }

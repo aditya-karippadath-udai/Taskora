@@ -6,8 +6,8 @@ use crate::database::queries::{label_queries, recurrence_queries, task_queries};
 use crate::database::DatabaseState;
 use crate::models::{
     CreateRecurrenceRuleInput, CreateRecurrenceRuleResponse, DeleteOccurrenceInput,
-    EditOccurrenceInput, EndCondition, MonthlyPolicy, RecurrenceEditScope, RecurrenceRule,
-    RecurrenceStatus, RescheduleOccurrenceInput, Task, TaskStatus, UpdateRecurrenceRuleInput,
+    EditOccurrenceInput, EndCondition, RecurrenceEditScope, RecurrenceRule, RecurrenceStatus,
+    RescheduleOccurrenceInput, Task, TaskStatus, UpdateRecurrenceRuleInput,
 };
 use crate::services::recurrence::date_calculator::format_rule_summary;
 use crate::services::recurrence::occurrence_generator::{

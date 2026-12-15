@@ -25,7 +25,7 @@ pub fn search_all(db: &DatabaseState, req: SearchRequest) -> Result<SearchAllRes
     let started = Instant::now();
     let today = resolve_today(req.today_date.as_deref())?;
 
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
         let settings = search_history::get_search_settings_conn(conn)?;
         let use_adv = req
             .use_advanced_syntax
@@ -121,7 +121,7 @@ pub fn search_all(db: &DatabaseState, req: SearchRequest) -> Result<SearchAllRes
 pub fn search_tasks_page(db: &DatabaseState, req: SearchRequest) -> Result<SearchTasksPage, String> {
     let today = resolve_today(req.today_date.as_deref())?;
 
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
         let settings = search_history::get_search_settings_conn(conn)?;
         let use_adv = req
             .use_advanced_syntax
@@ -177,20 +177,26 @@ pub fn search_tasks_page(db: &DatabaseState, req: SearchRequest) -> Result<Searc
 
 pub fn search_projects(db: &DatabaseState, query: &str, limit: Option<i64>) -> Result<Vec<SearchProjectHit>, String> {
     let terms: Vec<String> = query.split_whitespace().map(|s| s.to_string()).collect();
-    db.with_connection(|conn| search_executor::search_projects_hits(conn, &terms, limit.unwrap_or(25)))
-        .map_err(|e| format!("Project search failed: {e}"))
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
+        Ok(search_executor::search_projects_hits(conn, &terms, limit.unwrap_or(25))?)
+    })
+    .map_err(|e| format!("Project search failed: {e}"))
 }
 
 pub fn search_sections(db: &DatabaseState, query: &str, limit: Option<i64>) -> Result<Vec<SearchSectionHit>, String> {
     let terms: Vec<String> = query.split_whitespace().map(|s| s.to_string()).collect();
-    db.with_connection(|conn| search_executor::search_sections_hits(conn, &terms, limit.unwrap_or(25)))
-        .map_err(|e| format!("Section search failed: {e}"))
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
+        Ok(search_executor::search_sections_hits(conn, &terms, limit.unwrap_or(25))?)
+    })
+    .map_err(|e| format!("Section search failed: {e}"))
 }
 
 pub fn search_labels(db: &DatabaseState, query: &str, limit: Option<i64>) -> Result<Vec<SearchLabelHit>, String> {
     let terms: Vec<String> = query.split_whitespace().map(|s| s.to_string()).collect();
-    db.with_connection(|conn| search_executor::search_labels_hits(conn, &terms, limit.unwrap_or(25)))
-        .map_err(|e| format!("Label search failed: {e}"))
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
+        Ok(search_executor::search_labels_hits(conn, &terms, limit.unwrap_or(25))?)
+    })
+    .map_err(|e| format!("Label search failed: {e}"))
 }
 
 fn quote_if_needed(value: &str) -> String {
@@ -206,7 +212,7 @@ pub fn get_search_suggestions(
     partial_query: &str,
     cursor_position: Option<usize>,
 ) -> Result<Vec<SearchSuggestionItem>, String> {
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
         let settings = search_history::get_search_settings_conn(conn)?;
         if !settings.show_search_suggestions {
             return Ok(Vec::new());
@@ -518,8 +524,8 @@ mod tests {
     use rusqlite::Connection;
 
     fn setup_mem_db() -> Connection {
-        let conn = Connection::open_in_memory().expect("open memory db");
-        run_migrations(&conn).expect("run migrations");
+        let mut conn = Connection::open_in_memory().expect("open memory db");
+        run_migrations(&mut conn).expect("run migrations");
         conn
     }
 

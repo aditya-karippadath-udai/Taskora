@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{Duration, NaiveDate};
-use rusqlite::{params, types::ToSql, Connection};
+use rusqlite::{types::ToSql, Connection};
 
 use crate::database::DatabaseState;
 use crate::models::{
@@ -349,7 +349,7 @@ pub fn get_project_analytics_detail(
 pub fn get_productivity_settings(
     db: &DatabaseState,
 ) -> Result<ProductivitySettings, AnalyticsServiceError> {
-    db.with_connection(load_productivity_settings)
+    db.with_connection(|conn| load_productivity_settings(conn))
 }
 
 pub fn update_productivity_settings(

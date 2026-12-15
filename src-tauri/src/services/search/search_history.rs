@@ -130,7 +130,7 @@ pub fn update_search_settings(
     db: &DatabaseState,
     input: UpdateSearchSettingsInput,
 ) -> Result<SearchSettings, String> {
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
         let mut settings = get_search_settings_conn(conn)?;
         if let Some(v) = input.enable_search_history {
             settings.enable_search_history = v;
@@ -194,8 +194,10 @@ pub fn update_search_settings(
 }
 
 pub fn get_search_history(db: &DatabaseState, limit: Option<i64>) -> Result<Vec<SearchHistoryEntry>, String> {
-    db.with_connection(|conn| get_search_history_conn(conn, limit.unwrap_or(25)))
-        .map_err(|e| format!("Failed to load search history: {e}"))
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
+        Ok(get_search_history_conn(conn, limit.unwrap_or(25))?)
+    })
+    .map_err(|e| format!("Failed to load search history: {e}"))
 }
 
 pub fn save_search_history(
@@ -203,21 +205,29 @@ pub fn save_search_history(
     query: &str,
     result_count: i64,
 ) -> Result<Vec<SearchHistoryEntry>, String> {
-    db.with_connection(|conn| save_search_history_conn(conn, query, result_count))
-        .map_err(|e| format!("Failed to save search history: {e}"))
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
+        Ok(save_search_history_conn(conn, query, result_count)?)
+    })
+    .map_err(|e| format!("Failed to save search history: {e}"))
 }
 
 pub fn delete_search_history_entry(db: &DatabaseState, id: &str) -> Result<(), String> {
-    db.with_connection(|conn| delete_search_history_entry_conn(conn, id))
-        .map_err(|e| format!("Failed to delete search history entry: {e}"))
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
+        Ok(delete_search_history_entry_conn(conn, id)?)
+    })
+    .map_err(|e| format!("Failed to delete search history entry: {e}"))
 }
 
 pub fn clear_search_history(db: &DatabaseState) -> Result<(), String> {
-    db.with_connection(clear_search_history_conn)
-        .map_err(|e| format!("Failed to clear search history: {e}"))
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
+        Ok(clear_search_history_conn(conn)?)
+    })
+    .map_err(|e| format!("Failed to clear search history: {e}"))
 }
 
 pub fn get_search_settings(db: &DatabaseState) -> Result<SearchSettings, String> {
-    db.with_connection(get_search_settings_conn)
-        .map_err(|e| format!("Failed to load search settings: {e}"))
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
+        Ok(get_search_settings_conn(conn)?)
+    })
+    .map_err(|e| format!("Failed to load search settings: {e}"))
 }

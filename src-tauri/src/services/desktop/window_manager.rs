@@ -177,7 +177,7 @@ pub fn update_window_preferences(
         updated_at: now.clone(),
     };
 
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, DatabaseError>(|conn| {
         conn.execute(
             "INSERT INTO desktop_window_preferences (
                 id, start_maximized, minimize_to_tray, close_to_tray,

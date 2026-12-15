@@ -113,7 +113,9 @@ pub fn dispatch_due_reminders_with_now(
     }
 
     for mut reminder in candidates {
-        let task_opt = db.with_connection(|conn| Ok(task_queries::select_task_by_id(conn, &reminder.task_id)?))?;
+        let task_opt = db.with_connection::<_, _, TaskServiceError>(|conn| {
+            Ok(task_queries::select_task_by_id(conn, &reminder.task_id)?)
+        })?;
         let Some(task) = task_opt else {
             continue;
         };

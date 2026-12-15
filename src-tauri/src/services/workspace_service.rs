@@ -368,6 +368,7 @@ mod tests {
                 section_id: None,
                 subtasks: None,
                 label_ids: None,
+                reminders: None,
             },
         )
         .expect("today task");

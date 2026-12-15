@@ -111,6 +111,8 @@ pub fn mark_search_saved_as_filter(
     db: State<'_, DatabaseState>,
     query: String,
 ) -> Result<(), String> {
-    db.with_connection(|conn| search_history::mark_search_saved_as_filter_conn(conn, &query))
-        .map_err(|e| format!("Failed to update search history entry: {e}"))
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
+        Ok(search_history::mark_search_saved_as_filter_conn(conn, &query)?)
+    })
+    .map_err(|e| format!("Failed to update search history entry: {e}"))
 }

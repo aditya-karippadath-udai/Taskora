@@ -82,12 +82,20 @@ fn name_exists_conn(
     Ok(count > 0)
 }
 
+pub fn get_filter_definition_by_id(conn: &Connection, id: &str) -> Result<FilterDefinition, String> {
+    let filter = select_custom_filter_by_id_conn(conn, id)
+        .map_err(|e| format!("Failed to load custom filter: {e}"))?
+        .filter(|f| f.deleted_at.is_none())
+        .ok_or_else(|| format!("Custom filter '{id}' not found."))?;
+    Ok(filter.query_definition)
+}
+
 pub fn list_custom_filters(
     db: &DatabaseState,
     include_deleted: Option<bool>,
 ) -> Result<Vec<CustomFilter>, String> {
     let include_del = include_deleted.unwrap_or(false);
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
         let sql = if include_del {
             "SELECT id, name, description, icon, color, query_definition, query_version, position,
                     is_favorite, created_at, updated_at, deleted_at
@@ -102,15 +110,17 @@ pub fn list_custom_filters(
         };
         let mut stmt = conn.prepare(sql)?;
         let rows = stmt.query_map([], map_custom_filter_row)?;
-        rows.collect()
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })
     .map_err(|e| format!("Failed to list custom filters: {e}"))
 }
 
 pub fn get_custom_filter(db: &DatabaseState, id: &str) -> Result<CustomFilter, String> {
-    db.with_connection(|conn| select_custom_filter_by_id_conn(conn, id))
-        .map_err(|e| format!("Failed to load custom filter: {e}"))?
-        .ok_or_else(|| format!("Custom filter '{id}' not found."))
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
+        Ok(select_custom_filter_by_id_conn(conn, id)?)
+    })
+    .map_err(|e| format!("Failed to load custom filter: {e}"))?
+    .ok_or_else(|| format!("Custom filter '{id}' not found."))
 }
 
 pub fn create_custom_filter(
@@ -142,10 +152,12 @@ pub fn create_custom_filter(
     let id = Uuid::new_v4().to_string();
     let is_favorite = input.is_favorite.unwrap_or(false);
 
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
         if name_exists_conn(conn, &name, None)? {
-            return Err(rusqlite::Error::InvalidParameterName(
-                "A custom filter with that name already exists.".to_string(),
+            return Err(crate::database::DatabaseError::Sqlite(
+                rusqlite::Error::InvalidParameterName(
+                    "A custom filter with that name already exists.".to_string(),
+                ),
             ));
         }
         let max_pos: Option<i32> = conn.query_row(
@@ -174,7 +186,7 @@ pub fn create_custom_filter(
                 now,
             ],
         )?;
-        select_custom_filter_by_id_conn(conn, &id)
+        Ok(select_custom_filter_by_id_conn(conn, &id)?)
     })
     .map_err(|e| match e {
         crate::database::DatabaseError::Sqlite(rusqlite::Error::InvalidParameterName(msg)) => msg,
@@ -238,10 +250,12 @@ pub fn update_custom_filter(
         .map_err(|_| "Failed to serialize filter definition.".to_string())?;
     let updated_at = Utc::now().to_rfc3339();
 
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
         if name_exists_conn(conn, &name, Some(&input.id))? {
-            return Err(rusqlite::Error::InvalidParameterName(
-                "Another custom filter with that name already exists.".to_string(),
+            return Err(crate::database::DatabaseError::Sqlite(
+                rusqlite::Error::InvalidParameterName(
+                    "Another custom filter with that name already exists.".to_string(),
+                ),
             ));
         }
         conn.execute(
@@ -267,7 +281,7 @@ pub fn update_custom_filter(
                 updated_at,
             ],
         )?;
-        select_custom_filter_by_id_conn(conn, &input.id)
+        Ok(select_custom_filter_by_id_conn(conn, &input.id)?)
     })
     .map_err(|e| match e {
         crate::database::DatabaseError::Sqlite(rusqlite::Error::InvalidParameterName(msg)) => msg,
@@ -278,11 +292,12 @@ pub fn update_custom_filter(
 
 pub fn delete_custom_filter(db: &DatabaseState, id: &str) -> Result<(), String> {
     let now = Utc::now().to_rfc3339();
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
         conn.execute(
             "UPDATE custom_filters SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
             params![id, now],
-        )
+        )?;
+        Ok(())
     })
     .map_err(|e| format!("Failed to delete custom filter: {e}"))?;
     Ok(())
@@ -290,12 +305,12 @@ pub fn delete_custom_filter(db: &DatabaseState, id: &str) -> Result<(), String> 
 
 pub fn restore_custom_filter(db: &DatabaseState, id: &str) -> Result<CustomFilter, String> {
     let now = Utc::now().to_rfc3339();
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
         conn.execute(
             "UPDATE custom_filters SET deleted_at = NULL, updated_at = ?2 WHERE id = ?1",
             params![id, now],
         )?;
-        select_custom_filter_by_id_conn(conn, id)
+        Ok(select_custom_filter_by_id_conn(conn, id)?)
     })
     .map_err(|e| format!("Failed to restore custom filter: {e}"))?
     .ok_or_else(|| format!("Custom filter '{id}' not found."))
@@ -303,7 +318,7 @@ pub fn restore_custom_filter(db: &DatabaseState, id: &str) -> Result<CustomFilte
 
 pub fn duplicate_custom_filter(db: &DatabaseState, id: &str) -> Result<CustomFilter, String> {
     let source = get_custom_filter(db, id)?;
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
         let mut candidate = format!("{} (Copy)", source.name);
         let mut suffix = 2;
         while name_exists_conn(conn, &candidate, None)? {
@@ -337,7 +352,7 @@ pub fn duplicate_custom_filter(db: &DatabaseState, id: &str) -> Result<CustomFil
                 now,
             ],
         )?;
-        select_custom_filter_by_id_conn(conn, &new_id)
+        Ok(select_custom_filter_by_id_conn(conn, &new_id)?)
     })
     .map_err(|e| format!("Failed to duplicate custom filter: {e}"))?
     .ok_or_else(|| "Duplicated filter could not be loaded.".to_string())
@@ -348,7 +363,7 @@ pub fn reorder_custom_filters(
     input: ReorderCustomFiltersInput,
 ) -> Result<Vec<CustomFilter>, String> {
     let now = Utc::now().to_rfc3339();
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
         for (idx, id) in input.ordered_ids.iter().enumerate() {
             conn.execute(
                 "UPDATE custom_filters SET position = ?2, updated_at = ?3 WHERE id = ?1",
@@ -372,8 +387,8 @@ mod tests {
 
     #[test]
     fn executes_nested_filter_groups_and_preserves_tasks_on_delete() {
-        let conn = Connection::open_in_memory().unwrap();
-        run_migrations(&conn).unwrap();
+        let mut conn = Connection::open_in_memory().expect("open memory db");
+        run_migrations(&mut conn).expect("run migrations");
 
         conn.execute(
             "INSERT INTO projects (id, name, icon, color, view_type, position, created_at, updated_at)

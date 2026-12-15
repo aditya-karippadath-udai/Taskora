@@ -99,7 +99,7 @@ pub fn preview_custom_filter(
     let today = resolve_today(input.today_date.as_deref())?;
     let limit = input.limit.unwrap_or(15).clamp(1, 100);
 
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
         let (sample_tasks, total_count, _) = execute_filter_query_conn(
             conn,
             &input.query_definition,
@@ -146,7 +146,7 @@ pub fn execute_custom_filter(
     let limit = input.limit.unwrap_or(100).clamp(1, 500);
     let offset = input.offset.unwrap_or(0).max(0);
 
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, crate::database::DatabaseError>(|conn| {
         let (items, total_count, has_more) = execute_filter_query_conn(
             conn,
             &definition,

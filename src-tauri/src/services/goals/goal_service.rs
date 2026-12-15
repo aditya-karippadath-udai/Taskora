@@ -160,7 +160,7 @@ pub fn create_goal(
     db: &DatabaseState,
     input: CreateGoalInput,
 ) -> Result<GoalWithProgress, AnalyticsServiceError> {
-    let res = db.with_connection(|conn| {
+    let res = db.with_connection::<_, _, AnalyticsServiceError>(|conn| {
         let settings = load_productivity_settings(conn)?;
         let today = effective_local_today(&settings.daily_reset_time, input.today_date.as_deref())?;
         let today_ymd = today.format("%Y-%m-%d").to_string();
@@ -243,7 +243,7 @@ pub fn update_goal(
     db: &DatabaseState,
     input: UpdateGoalInput,
 ) -> Result<GoalWithProgress, AnalyticsServiceError> {
-    let res = db.with_connection(|conn| {
+    let res = db.with_connection::<_, _, AnalyticsServiceError>(|conn| {
         let settings = load_productivity_settings(conn)?;
         let today = effective_local_today(&settings.daily_reset_time, input.today_date.as_deref())?;
         let mut goal = select_goal_by_id(conn, &input.id)?
@@ -338,7 +338,7 @@ pub fn update_goal(
 }
 
 pub fn delete_goal(db: &DatabaseState, goal_id: &str) -> Result<(), AnalyticsServiceError> {
-    db.with_connection(|conn| {
+    db.with_connection::<_, _, AnalyticsServiceError>(|conn| {
         let now = utc_now_iso();
         let affected = conn.execute(
             "UPDATE productivity_goals
@@ -360,7 +360,7 @@ pub fn duplicate_goal(
     goal_id: &str,
     today_override: Option<&str>,
 ) -> Result<GoalWithProgress, AnalyticsServiceError> {
-    let source = db.with_connection(|conn| {
+    let source = db.with_connection::<_, _, AnalyticsServiceError>(|conn| {
         let g = select_goal_by_id(conn, goal_id)?
             .ok_or_else(|| AnalyticsServiceError::NotFound("Goal not found.".to_string()))?;
         if g.deleted_at.is_some() {
@@ -438,7 +438,7 @@ pub fn reset_goal_period(
     goal_id: &str,
     today_override: Option<&str>,
 ) -> Result<GoalWithProgress, AnalyticsServiceError> {
-    let today_ymd = db.with_connection(|conn| {
+    let today_ymd = db.with_connection::<_, _, AnalyticsServiceError>(|conn| {
         let settings = load_productivity_settings(conn)?;
         let today = effective_local_today(&settings.daily_reset_time, today_override)?;
         Ok(today.format("%Y-%m-%d").to_string())
