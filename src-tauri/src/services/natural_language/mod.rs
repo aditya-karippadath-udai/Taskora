@@ -33,13 +33,15 @@ pub enum NaturalLanguageServiceError {
 }
 
 impl From<DatabaseError> for NaturalLanguageServiceError {
-    fn from(_: DatabaseError) -> Self {
+    fn from(err: DatabaseError) -> Self {
+        eprintln!("[taskora::nl] database error: {err}");
         NaturalLanguageServiceError::Database
     }
 }
 
 impl From<rusqlite::Error> for NaturalLanguageServiceError {
-    fn from(_: rusqlite::Error) -> Self {
+    fn from(err: rusqlite::Error) -> Self {
+        eprintln!("[taskora::nl] sqlite error: {err}");
         NaturalLanguageServiceError::Database
     }
 }
@@ -968,5 +970,33 @@ mod tests {
         assert!(ambig.reminders.is_empty());
         assert!(!ambig.warnings.is_empty());
         assert!(!ambig.unresolved_expressions.is_empty());
+    }
+
+    #[test]
+    fn regression_preposition_isolation_section_keyword_in_title_and_comma_labels() {
+        let refs = sample_refs();
+        let ctx = make_ctx("2026-12-06", "09:00");
+
+        let prep = parser::parse_with_references("Prep for interview in Backend project", &ctx, &refs);
+        assert_eq!(prep.project_id.as_deref(), Some("proj-backend"));
+        assert_eq!(prep.title, "Prep for interview");
+
+        let sec_title = parser::parse_with_references(
+            "Fix section layout under Work project in Code Review section",
+            &ctx,
+            &refs,
+        );
+        assert_eq!(sec_title.project_id.as_deref(), Some("proj-work"));
+        assert_eq!(sec_title.section_id.as_deref(), Some("sec-review"));
+        assert_eq!(sec_title.title, "Fix section layout");
+
+        let comma_urgent = parser::parse_with_references(
+            "Fix bug tag as Development, urgent",
+            &ctx,
+            &refs,
+        );
+        assert_eq!(comma_urgent.label_ids, vec!["lbl-dev".to_string()]);
+        assert_eq!(comma_urgent.priority, Some(1));
+        assert_eq!(comma_urgent.title, "Fix bug");
     }
 }

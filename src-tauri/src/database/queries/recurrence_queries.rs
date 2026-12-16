@@ -22,7 +22,7 @@ const RECURRENCE_RULE_COLUMNS: &str = "
     start_date,
     end_date,
     max_occurrences,
-    days_of_week_json,
+    days_of_week,
     day_of_month,
     month_of_year,
     week_of_month,
@@ -47,7 +47,7 @@ fn map_recurrence_rule_row(row: &Row<'_>) -> rusqlite::Result<RecurrenceRule> {
     let label_ids_json: String = row.get(9)?;
     let subtasks_json: String = row.get(10)?;
     let freq_str: String = row.get(11)?;
-    let days_json: String = row.get(16)?;
+    let days_json: String = row.get::<_, Option<String>>(16)?.unwrap_or_else(|| "[]".to_string());
     let monthly_policy_str: String = row.get(21)?;
     let end_condition_str: String = row.get(22)?;
     let status_str: String = row.get(24)?;
@@ -128,7 +128,7 @@ pub fn insert_recurrence_rule(conn: &Connection, rule: &RecurrenceRule) -> rusql
             id, title_template, description_template, priority, project_id, section_id,
             due_time, estimated_duration, is_favorite, label_ids_json, subtasks_json,
             frequency, interval, start_date, end_date, max_occurrences,
-            days_of_week_json, day_of_month, month_of_year, week_of_month, weekday_of_month,
+            days_of_week, day_of_month, month_of_year, week_of_month, weekday_of_month,
             monthly_policy, end_condition, timezone, status, rule_summary,
             next_occurrence_date, last_generated_date, generated_count, is_active,
             default_reminders_json, created_at, updated_at, deleted_at
@@ -208,7 +208,7 @@ pub fn update_recurrence_rule(conn: &Connection, rule: &RecurrenceRule) -> rusql
             start_date = ?14,
             end_date = ?15,
             max_occurrences = ?16,
-            days_of_week_json = ?17,
+            days_of_week = ?17,
             day_of_month = ?18,
             month_of_year = ?19,
             week_of_month = ?20,

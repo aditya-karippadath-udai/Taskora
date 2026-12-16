@@ -39,13 +39,21 @@ fn trim_clause_tail(slice: &str) -> &str {
         " at ",
         " by ",
         " for ",
+        " in ",
+        " under ",
+        " into ",
+        " every ",
+        " remind me",
         " with label",
+        " with the ",
+        " labels ",
         " tag as",
         " tagged as",
         " add label",
         " and add ",
         " and mark ",
         " high priority",
+        " highest priority",
         " urgent",
         " critical",
         " low priority",
@@ -65,6 +73,38 @@ fn trim_clause_tail(slice: &str) -> &str {
         }
     }
     candidate[..cut].trim()
+}
+
+fn is_non_project_clause(clause: &str) -> bool {
+    let lower = clause.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return true;
+    }
+    if matches!(
+        lower.as_str(),
+        "inbox"
+            | "favorites"
+            | "favourites"
+            | "today"
+            | "tomorrow"
+            | "yesterday"
+            | "noon"
+            | "midnight"
+            | "this task"
+    ) {
+        return true;
+    }
+    if lower.starts_with("next ")
+        || lower.starts_with("this ")
+        || lower.starts_with("every ")
+        || lower.starts_with("the deadline")
+    {
+        return true;
+    }
+    if lower.chars().all(|c| c.is_ascii_digit() || c == '-' || c == '/' || c == ':') {
+        return true;
+    }
+    false
 }
 
 fn match_projects_by_phrase<'a>(
@@ -193,15 +233,19 @@ pub fn parse_project_and_section(
 
     // Check explicit "... section" phrases first so we don't confuse them with project phrases
     let mut explicit_section_phrase: Option<(String, Range<usize>)> = None;
-    if let Some(sec_kw_pos) = lower.find(" section") {
+    let mut sec_search = 0;
+    while let Some(rel) = lower[sec_search..].find(" section") {
+        let sec_kw_pos = sec_search + rel;
         let kw_end = sec_kw_pos + " section".len();
-        if is_word_boundary(bytes, sec_kw_pos, kw_end) {
+        sec_search = kw_end;
+
+        if is_word_boundary(bytes, sec_kw_pos + 1, kw_end) {
             let before = &lower[..sec_kw_pos];
             let mut best_match: Option<(usize, usize, String, Range<usize>)> = None;
             for prefix in section_prefixes {
                 if let Some(pref_pos) = before.rfind(prefix) {
                     let pref_end = pref_pos + prefix.len();
-                    if is_word_boundary(bytes, pref_pos, pref_end) {
+                    if is_word_boundary(bytes, pref_pos, pref_end - 1) {
                         let name_slice = text[pref_end..sec_kw_pos].trim();
                         if !name_slice.is_empty() && name_slice.split_whitespace().count() <= 5 {
                             let range = pref_pos..kw_end;
@@ -251,14 +295,29 @@ pub fn parse_project_and_section(
     ];
 
     let mut candidate_project_phrase: Option<(String, Range<usize>, bool)> = None;
+    let mut unknown_placement_fallback: Option<String> = None;
+
     for prefix in project_prefixes {
+        let is_placement_prefix = matches!(
+            prefix,
+            "move this to the "
+                | "move this to "
+                | "move to the "
+                | "move to "
+                | "under the "
+                | "under "
+                | "add to the "
+                | "add to "
+                | "into the "
+                | "into "
+        );
         let mut search_from = 0;
         while let Some(rel) = lower[search_from..].find(prefix) {
             let pref_start = search_from + rel;
             let pref_end = pref_start + prefix.len();
             search_from = pref_end;
 
-            if !is_word_boundary(bytes, pref_start, pref_end) {
+            if !is_word_boundary(bytes, pref_start, pref_end - 1) {
                 continue;
             }
             if let Some((_, ref sec_range)) = explicit_section_phrase {
@@ -268,74 +327,91 @@ pub fn parse_project_and_section(
             }
 
             let tail = &text[pref_end..];
-            let tail_lower = &lower[pref_end..];
+            let leading_ws = tail.len() - tail.trim_start().len();
+            let trimmed_tail = &tail[leading_ws..];
+            let trimmed_tail_lower = trimmed_tail.to_ascii_lowercase();
+            let clause_start = pref_end + leading_ws;
 
-            // Look for explicit " project" suffix in this clause
-            let clause = trim_clause_tail(tail);
+            // Check known active projects (longest first) directly against trimmed_tail
+            let mut sorted_projects: Vec<&Project> = projects
+                .iter()
+                .filter(|p| !p.is_archived && p.deleted_at.is_none())
+                .collect();
+            sorted_projects.sort_by(|a, b| b.name.len().cmp(&a.name.len()));
+
+            let mut matched_known = false;
+            for proj in &sorted_projects {
+                let p_lower = proj.name.to_ascii_lowercase();
+                if trimmed_tail_lower.starts_with(&p_lower)
+                    && is_word_boundary(trimmed_tail_lower.as_bytes(), 0, p_lower.len())
+                {
+                    let mut span_end = clause_start + p_lower.len();
+                    let after = &trimmed_tail_lower[p_lower.len()..];
+                    if after.starts_with(" project")
+                        && is_word_boundary(
+                            after.as_bytes(),
+                            1,
+                            " project".len(),
+                        )
+                    {
+                        span_end += " project".len();
+                    }
+                    let range = pref_start..span_end;
+                    if !blocked_ranges.iter().any(|r| ranges_overlap(r, &range)) {
+                        candidate_project_phrase = Some((proj.name.clone(), range, false));
+                        matched_known = true;
+                        break;
+                    }
+                }
+            }
+            if matched_known {
+                break;
+            }
+
+            // Otherwise look for explicit " project" suffix or placement clause
+            let clause = trim_clause_tail(trimmed_tail);
             if clause.is_empty() {
                 continue;
             }
             let clause_lower = clause.to_ascii_lowercase();
 
             if let Some(proj_kw_rel) = clause_lower.find(" project") {
-                let raw_name = clause[..proj_kw_rel].trim();
-                if !raw_name.is_empty() {
-                    let span_end = pref_end + proj_kw_rel + " project".len();
-                    let range = pref_start..span_end;
-                    if !blocked_ranges.iter().any(|r| ranges_overlap(r, &range)) {
-                        candidate_project_phrase = Some((raw_name.to_string(), range, true));
-                        break;
-                    }
-                }
-            } else {
-                // Without the word "project": match ONLY against known active projects or known sections!
-                let mut sorted_projects: Vec<&Project> = projects
-                    .iter()
-                    .filter(|p| !p.is_archived && p.deleted_at.is_none())
-                    .collect();
-                sorted_projects.sort_by(|a, b| b.name.len().cmp(&a.name.len()));
-
-                let mut matched_known = false;
-                for proj in sorted_projects {
-                    let p_lower = proj.name.to_ascii_lowercase();
-                    if tail_lower.starts_with(&p_lower)
-                        && is_word_boundary(
-                            tail_lower.as_bytes(),
-                            0,
-                            p_lower.len(),
-                        )
-                    {
-                        let range = pref_start..(pref_end + proj.name.len());
+                let proj_kw_end = proj_kw_rel + " project".len();
+                if is_word_boundary(clause_lower.as_bytes(), proj_kw_rel + 1, proj_kw_end) {
+                    let raw_name = clause[..proj_kw_rel].trim();
+                    if !raw_name.is_empty() {
+                        let span_end = clause_start + proj_kw_end;
+                        let range = pref_start..span_end;
                         if !blocked_ranges.iter().any(|r| ranges_overlap(r, &range)) {
-                            candidate_project_phrase = Some((proj.name.clone(), range, false));
-                            matched_known = true;
+                            candidate_project_phrase = Some((raw_name.to_string(), range, true));
                             break;
                         }
                     }
                 }
-                if matched_known {
-                    break;
-                }
-
-                // Also check if clause directly names a prefix/ambiguous project after "add to " / "move to "
-                if prefix.starts_with("add to") || prefix.starts_with("move") {
+            } else if is_placement_prefix {
+                let span_end = clause_start + clause.len();
+                let range = pref_start..span_end;
+                if !blocked_ranges.iter().any(|r| ranges_overlap(r, &range)) {
                     let matches = match_projects_by_phrase(clause, projects);
-                    if !matches.is_empty() {
-                        let range = pref_start..(pref_end + clause.len());
-                        if !blocked_ranges.iter().any(|r| ranges_overlap(r, &range)) {
-                            candidate_project_phrase = Some((clause.to_string(), range, false));
+                    if !matches.is_empty() && (prefix.starts_with("add to") || prefix.starts_with("move")) {
+                        candidate_project_phrase = Some((clause.to_string(), range, false));
+                        break;
+                    } else if explicit_section_phrase.is_none()
+                        && (prefix.starts_with("add to") || prefix.starts_with("move"))
+                    {
+                        let sec_matches =
+                            match_sections_by_phrase(clause, sections, default_project_id);
+                        if !sec_matches.is_empty() {
+                            explicit_section_phrase = Some((clause.to_string(), range));
                             break;
                         }
-                    } else if explicit_section_phrase.is_none() {
-                        // Maybe "add to Planning" or "put this in Testing" refers to a section!
-                        let sec_matches = match_sections_by_phrase(clause, sections, default_project_id);
-                        if !sec_matches.is_empty() {
-                            let range = pref_start..(pref_end + clause.len());
-                            if !blocked_ranges.iter().any(|r| ranges_overlap(r, &range)) {
-                                explicit_section_phrase = Some((clause.to_string(), range));
-                                break;
-                            }
-                        }
+                    }
+
+                    if !is_non_project_clause(clause)
+                        && clause.split_whitespace().count() <= 4
+                        && unknown_placement_fallback.is_none()
+                    {
+                        unknown_placement_fallback = Some(clause.to_string());
                     }
                 }
             }
@@ -379,6 +455,13 @@ pub fn parse_project_and_section(
                 "No project named '{phrase}' was found. Task left unassigned (Inbox)."
             ));
             unresolved_expressions.push(format!("{phrase} project"));
+        }
+    } else if explicit_section_phrase.is_none() {
+        if let Some(unknown_phrase) = unknown_placement_fallback {
+            warnings.push(format!(
+                "No project named '{unknown_phrase}' was found. Task left unassigned (Inbox)."
+            ));
+            unresolved_expressions.push(unknown_phrase);
         }
     }
 

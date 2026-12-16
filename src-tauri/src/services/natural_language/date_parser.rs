@@ -445,7 +445,11 @@ pub fn parse_dates(
                                             confidence: 0.72,
                                         }),
                                         date_range_note: Some(SpanMatch {
-                                            value: format!("Schedule window: {phrase}"),
+                                            value: format!(
+                                                "Schedule window: {phrase} ({} to {})",
+                                                format_ymd(d1),
+                                                format_ymd(d2)
+                                            ),
                                             range,
                                             confidence: 0.85,
                                         }),
@@ -583,18 +587,35 @@ pub fn parse_dates(
             }
         }
 
+        // Check invalid ISO YYYY-MM-DD dates (e.g. 2026-02-29)
+        if tok_str.len() == 10
+            && tok_str.as_bytes()[4] == b'-'
+            && tok_str.as_bytes()[7] == b'-'
+            && tok_str
+                .bytes()
+                .enumerate()
+                .all(|(idx, b)| idx == 4 || idx == 7 || b.is_ascii_digit())
+            && NaiveDate::parse_from_str(tok_str, "%Y-%m-%d").is_err()
+            && !blocked_ranges.iter().any(|r| ranges_overlap(r, &(s_tok.._e_tok)))
+        {
+            warnings.push(format!("Invalid calendar date '{tok_str}'."));
+            unresolved_expressions.push(tok_str.to_string());
+            i += 1;
+            continue;
+        }
+
         let mut local_warnings = Vec::new();
         if let Some((d_start, d_end, date, conf)) =
             try_parse_single_date_slice(&tokens, i, reference_date, date_order, &mut local_warnings)
         {
-            // Expand backward to include optional connector ("by", "on", "due", "deadline", "for")
+            // Expand backward to include optional connector ("by", "on", "due", "deadline", "before")
             let mut full_start = d_start;
             let mut is_deadline_keyword = false;
             if i > 0 {
                 let prev = tokens[i - 1].2.to_ascii_lowercase();
                 if matches!(prev.as_str(), "by" | "on" | "due" | "deadline" | "before") {
                     full_start = tokens[i - 1].0;
-                    is_deadline_keyword = prev == "deadline" || prev == "before";
+                    is_deadline_keyword = matches!(prev.as_str(), "deadline" | "before" | "by");
                 }
             }
 

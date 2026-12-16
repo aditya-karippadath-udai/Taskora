@@ -23,13 +23,15 @@ pub enum TaskServiceError {
 }
 
 impl From<DatabaseError> for TaskServiceError {
-    fn from(_: DatabaseError) -> Self {
+    fn from(err: DatabaseError) -> Self {
+        eprintln!("[taskora::task_service] database error: {err}");
         TaskServiceError::Database
     }
 }
 
 impl From<rusqlite::Error> for TaskServiceError {
-    fn from(_: rusqlite::Error) -> Self {
+    fn from(err: rusqlite::Error) -> Self {
+        eprintln!("[taskora::task_service] sqlite error: {err}");
         TaskServiceError::Database
     }
 }

@@ -422,4 +422,34 @@ mod tests {
         let completed_list = task_service::get_completed_tasks(&db).expect("completed history");
         assert!(completed_list.iter().any(|t| t.id == first_task_id));
     }
+
+    #[test]
+    fn weekly_days_of_week_persistence_and_nullable_row_read() {
+        let db = DatabaseState::initialize_in_memory().expect("in-memory db");
+        let mut input = base_create_input("Team sync", RecurrenceFrequency::Weekly, "2026-12-07");
+        input.days_of_week = Some(vec![1, 3, 5]);
+        input.end_condition = Some(EndCondition::AfterCount);
+        input.max_occurrences = Some(3);
+
+        let created = recurrence_manager::create_recurrence_rule(&db, input)
+            .expect("create weekly rule with days_of_week");
+        assert_eq!(created.rule.days_of_week, vec![1, 3, 5]);
+        assert_eq!(created.created_tasks.len(), 3);
+
+        let fetched = recurrence_manager::get_recurrence_rule(&db, &created.rule.id)
+            .expect("fetch persisted weekly rule");
+        assert_eq!(fetched.days_of_week, vec![1, 3, 5]);
+
+        // Verify legacy/nullable NULL days_of_week column maps safely to empty Vec
+        db.with_connection(|conn| {
+            conn.execute(
+                "UPDATE recurrence_rules SET days_of_week = NULL WHERE id = ?1",
+                rusqlite::params![created.rule.id],
+            )
+        })
+        .expect("set nullable days_of_week to NULL");
+        let fetched_null = recurrence_manager::get_recurrence_rule(&db, &created.rule.id)
+            .expect("fetch rule with NULL days_of_week");
+        assert!(fetched_null.days_of_week.is_empty());
+    }
 }

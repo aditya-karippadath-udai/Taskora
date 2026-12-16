@@ -101,7 +101,7 @@ pub fn parse_labels(
     for prefix in ["remove the ", "remove label ", "remove labels ", "untag "] {
         if let Some(pos) = lower.find(prefix) {
             let after_start = pos + prefix.len();
-            if is_word_boundary(bytes, pos, after_start) {
+            if is_word_boundary(bytes, pos, after_start - 1) {
                 let tail = &text[after_start..];
                 let clause = tail.split([',', '.', ';', '\n']).next().unwrap_or("").trim();
                 if !clause.is_empty() {
@@ -148,8 +148,17 @@ pub fn parse_labels(
             let pref_end = pref_start + prefix.len();
             search_from = pref_end;
 
-            if !is_word_boundary(bytes, pref_start, pref_end) {
+            if !is_word_boundary(bytes, pref_start, pref_end - 1) {
                 continue;
+            }
+            if prefix == "labels " {
+                let before_pref = lower[..pref_start].trim_end();
+                if before_pref.ends_with("with")
+                    || before_pref.ends_with("add")
+                    || before_pref.ends_with("remove")
+                {
+                    continue;
+                }
             }
             if consumed_ranges
                 .iter()
@@ -159,33 +168,71 @@ pub fn parse_labels(
             }
 
             let tail = &text[pref_end..];
-            let clause = tail.split([',', '.', ';', '\n']).next().unwrap_or("").trim();
+            let leading_ws = tail.len() - tail.trim_start().len();
+            let trimmed_tail = &tail[leading_ws..];
+            let clause = trimmed_tail
+                .split(['.', ';', '\n'])
+                .next()
+                .unwrap_or("")
+                .trim_end();
             if clause.is_empty() {
                 continue;
             }
 
-            // Cut clause before non-label trailing keywords ("tomorrow", "today", "under ", "in ", "for ")
+            // Cut clause before non-label trailing keywords ("tomorrow", "today", "under ", "in ", "for ", ", high priority")
             let clause_lower = clause.to_ascii_lowercase();
             let mut cut = clause.len();
+            let has_urgent_label = labels
+                .iter()
+                .any(|l| l.name.eq_ignore_ascii_case("urgent"));
+            let is_plural_prefix = matches!(prefix, "with labels " | "add labels " | "and add labels " | "labels ");
+
             for marker in [
                 " tomorrow",
                 " today",
+                " yesterday",
                 " next ",
+                " this ",
                 " under ",
                 " in ",
+                " into ",
                 " for ",
                 " at ",
                 " by ",
+                " every ",
+                " remind me",
                 " high priority",
+                " highest priority",
+                " normal priority",
+                " medium priority",
+                " low priority",
+                " priority ",
+                " p1",
+                " p2",
+                " p3",
+                " p4",
+                " mark it",
+                " mark as",
+                " mark this",
+                " critical",
                 " urgent",
             ] {
-                // Only cut on " urgent" if not followed by " label"
-                if marker == " urgent" && clause_lower.contains("urgent label") {
-                    continue;
+                if marker == " urgent" {
+                    if clause_lower.contains("urgent label") {
+                        continue;
+                    }
+                    if is_plural_prefix && has_urgent_label {
+                        continue;
+                    }
                 }
                 if let Some(mpos) = clause_lower.find(marker) {
-                    if mpos < cut {
-                        cut = mpos;
+                    let effective_cut = if mpos > 0 && clause.as_bytes()[mpos - 1] == b',' {
+                        mpos - 1
+                    } else {
+                        mpos
+                    };
+                    if effective_cut < cut {
+                        cut = effective_cut;
                     }
                 }
             }
@@ -199,13 +246,24 @@ pub fn parse_labels(
                 continue;
             }
 
-            let span_end = pref_end + clean_clause.len();
+            let span_end = pref_end + leading_ws + clean_clause.len();
             let range = pref_start..span_end;
             if blocked_ranges.iter().any(|r| ranges_overlap(r, &range)) {
                 continue;
             }
 
-            let names = split_label_list(clean_clause);
+            let names = if let Some(single) = find_label_by_name(
+                clean_clause
+                    .trim_end_matches(" labels")
+                    .trim_end_matches(" label")
+                    .trim(),
+                labels,
+            ) {
+                vec![single.name.clone()]
+            } else {
+                split_label_list(clean_clause)
+            };
+
             let mut matched_any = false;
             for name in names {
                 if let Some(lbl) = find_label_by_name(&name, labels) {
@@ -226,14 +284,18 @@ pub fn parse_labels(
     }
 
     // 4. Pattern: "add <label> label" without "the" (e.g. "add urgent label")
-    if let Some(pos) = lower.find(" label") {
+    let mut sec4_search = 0;
+    while let Some(rel) = lower[sec4_search..].find(" label") {
+        let pos = sec4_search + rel;
         let kw_end = pos + " label".len();
         let plural_end = if lower[kw_end..].starts_with('s') {
             kw_end + 1
         } else {
             kw_end
         };
-        if is_word_boundary(bytes, pos, plural_end)
+        sec4_search = plural_end;
+
+        if is_word_boundary(bytes, pos + 1, plural_end)
             && !consumed_ranges
                 .iter()
                 .any(|r| ranges_overlap(r, &(pos..plural_end)))
@@ -241,7 +303,7 @@ pub fn parse_labels(
             let before = &lower[..pos];
             for lead in ["and add ", "add ", "with "] {
                 if let Some(lpos) = before.rfind(lead) {
-                    if is_word_boundary(bytes, lpos, lpos + lead.len()) {
+                    if is_word_boundary(bytes, lpos, lpos + lead.len() - 1) {
                         let name_raw = text[lpos + lead.len()..pos].trim();
                         if !name_raw.is_empty() && name_raw.split_whitespace().count() <= 4 {
                             let range = lpos..plural_end;
