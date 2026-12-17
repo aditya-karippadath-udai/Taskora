@@ -544,16 +544,18 @@ mod tests {
     fn completed_and_skipped_occurrences_stay_absent_across_repeated_generation() {
         let db = DatabaseState::initialize_in_memory().expect("in-memory db");
         let mut input = base_create_input("Daily review", RecurrenceFrequency::Daily, "2026-12-06");
-        input.window_days = Some(7);
+        input.window_days = Some(30);
         input.today_date = Some("2026-12-06".to_string());
 
         let created = recurrence_manager::create_recurrence_rule(&db, input)
             .expect("create daily review rule");
         let rule_id = created.rule.id.clone();
-        assert_eq!(created.created_tasks.len(), 8); // 2026-12-06 .. 2026-12-13
+        assert_eq!(created.created_tasks.len(), 31); // 2026-12-06 .. 2027-01-05
 
         let completed_id = created.created_tasks[0].id.clone(); // 2026-12-06
         let skipped_id = created.created_tasks[1].id.clone(); // 2026-12-07
+        let third_id = created.created_tasks[2].id.clone(); // 2026-12-08
+        let fourth_id = created.created_tasks[3].id.clone(); // 2026-12-09
 
         let completed =
             recurrence_manager::complete_occurrence(&db, &completed_id, Some("2026-12-06"))
@@ -564,44 +566,79 @@ mod tests {
             .expect("skip 2026-12-07");
 
         // Repeat generation on same and subsequent days; neither 2026-12-06 nor 2026-12-07 may reappear.
-        let p1 = occurrence_generator::generate_due_occurrences(&db, Some("2026-12-06"), Some(7))
+        let p1 = occurrence_generator::generate_due_occurrences(&db, Some("2026-12-06"), Some(30))
             .expect("pass 1");
         assert_eq!(p1.occurrences_created, 0);
 
-        let p2 = occurrence_generator::generate_due_occurrences(&db, Some("2026-12-07"), Some(7))
+        let p2 = occurrence_generator::generate_due_occurrences(&db, Some("2026-12-07"), Some(30))
             .expect("pass 2");
-        assert_eq!(p2.occurrences_created, 1); // 2026-12-14
+        assert_eq!(p2.occurrences_created, 1); // 2027-01-06
+        let p2_tail = task_service::get_task(&db, &p2.created_task_ids[0]).expect("p2 tail task");
+        assert_eq!(p2_tail.due_date.as_deref(), Some("2027-01-06"));
 
-        let p3 = occurrence_generator::generate_due_occurrences(&db, Some("2026-12-07"), Some(7))
+        let p3 = occurrence_generator::generate_due_occurrences(&db, Some("2026-12-07"), Some(30))
             .expect("pass 3");
         assert_eq!(p3.occurrences_created, 0);
 
-        let series = scheduler::get_series_occurrences(&db, &rule_id, Some("2026-12-07"), Some(50), Some(0))
-            .expect("series occurrences");
-        assert_eq!(series.total_count, 9); // 2026-12-06 .. 2026-12-14 (unique dates)
-        assert_eq!(series.completed_count, 1);
+        // Advancing today during complete_occurrence and skip_occurrence generates subsequent tail dates
+        // (2027-01-07 and 2027-01-08) without recreating earlier completed/skipped occurrences.
+        let completed_third =
+            recurrence_manager::complete_occurrence(&db, &third_id, Some("2026-12-08"))
+                .expect("complete 2026-12-08");
+        assert_eq!(completed_third.status, TaskStatus::Completed);
 
-        let dec6_items: Vec<_> = series
-            .occurrences
-            .iter()
-            .filter(|o| o.scheduled_occurrence_date == "2026-12-06")
-            .collect();
-        assert_eq!(dec6_items.len(), 1);
-        assert_eq!(dec6_items[0].task_id, completed_id);
-        assert_eq!(dec6_items[0].status, "completed");
+        recurrence_manager::skip_occurrence(&db, &fourth_id, Some("2026-12-09"))
+            .expect("skip 2026-12-09");
 
-        let dec7_items: Vec<_> = series
-            .occurrences
-            .iter()
-            .filter(|o| o.scheduled_occurrence_date == "2026-12-07")
-            .collect();
-        assert_eq!(dec7_items.len(), 1);
-        assert_eq!(dec7_items[0].task_id, skipped_id);
-        assert!(dec7_items[0].is_skipped);
-        assert_eq!(dec7_items[0].status, "skipped");
+        let p4 = occurrence_generator::generate_due_occurrences(&db, Some("2026-12-09"), Some(30))
+            .expect("pass 4");
+        assert_eq!(p4.occurrences_created, 0);
+
+        let series =
+            scheduler::get_series_occurrences(&db, &rule_id, Some("2026-12-09"), Some(100), Some(0))
+                .expect("series occurrences");
+        assert_eq!(series.total_count, 34); // 2026-12-06 .. 2027-01-08 (unique dates)
+        assert_eq!(series.completed_count, 2);
+
+        for (date_str, expected_id) in [("2026-12-06", &completed_id), ("2026-12-08", &third_id)] {
+            let items: Vec<_> = series
+                .occurrences
+                .iter()
+                .filter(|o| o.scheduled_occurrence_date == date_str)
+                .collect();
+            assert_eq!(items.len(), 1);
+            assert_eq!(&items[0].task_id, expected_id);
+            assert_eq!(items[0].status, "completed");
+        }
+
+        for (date_str, expected_id) in [("2026-12-07", &skipped_id), ("2026-12-09", &fourth_id)] {
+            let items: Vec<_> = series
+                .occurrences
+                .iter()
+                .filter(|o| o.scheduled_occurrence_date == date_str)
+                .collect();
+            assert_eq!(items.len(), 1);
+            assert_eq!(&items[0].task_id, expected_id);
+            assert!(items[0].is_skipped);
+            assert_eq!(items[0].status, "skipped");
+        }
+
+        for future_date in ["2027-01-07", "2027-01-08"] {
+            assert!(
+                series
+                    .occurrences
+                    .iter()
+                    .any(|o| o.scheduled_occurrence_date == future_date && o.status == "todo"),
+                "expected future occurrence for {future_date}"
+            );
+        }
+
+        let completed_list = task_service::get_completed_tasks(&db).expect("completed history");
+        assert!(completed_list.iter().any(|t| t.id == completed_id));
+        assert!(completed_list.iter().any(|t| t.id == third_id));
 
         let trashed = task_service::get_deleted_tasks(&db).expect("trash");
-        assert!(trashed.iter().all(|t| t.id != skipped_id));
+        assert!(trashed.iter().all(|t| t.id != skipped_id && t.id != fourth_id));
     }
 
     #[test]
