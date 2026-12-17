@@ -9,7 +9,7 @@ pub mod scheduler;
 mod tests {
     use chrono::NaiveDate;
 
-    use crate::database::DatabaseState;
+    use crate::database::{DatabaseError, DatabaseState};
     use crate::models::{
         CreateRecurrenceRuleInput, DeleteOccurrenceInput, EditOccurrenceInput, EndCondition,
         MonthlyPolicy, RecurrenceEditScope, RecurrenceFrequency, RecurrencePreviewRequest,
@@ -441,11 +441,11 @@ mod tests {
         assert_eq!(fetched.days_of_week, vec![1, 3, 5]);
 
         // Verify legacy/nullable NULL days_of_week column maps safely to empty Vec
-        db.with_connection(|conn| {
-            conn.execute(
+        db.with_connection(|conn| -> Result<usize, DatabaseError> {
+            Ok(conn.execute(
                 "UPDATE recurrence_rules SET days_of_week = NULL WHERE id = ?1",
                 rusqlite::params![created.rule.id],
-            )
+            )?)
         })
         .expect("set nullable days_of_week to NULL");
         let fetched_null = recurrence_manager::get_recurrence_rule(&db, &created.rule.id)
