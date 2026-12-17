@@ -9,11 +9,13 @@ pub mod scheduler;
 mod tests {
     use chrono::NaiveDate;
 
+    use crate::database::queries::recurrence_queries;
     use crate::database::{DatabaseError, DatabaseState};
     use crate::models::{
         CreateRecurrenceRuleInput, DeleteOccurrenceInput, EditOccurrenceInput, EndCondition,
         MonthlyPolicy, RecurrenceEditScope, RecurrenceFrequency, RecurrencePreviewRequest,
-        RecurrenceStatus, RescheduleOccurrenceInput, TaskStatus, UpdateRecurrenceRuleInput,
+        RecurrenceStatus, RescheduleOccurrenceInput, TaskRecurrenceLink, TaskStatus,
+        UpdateRecurrenceRuleInput,
     };
     use crate::services::recurrence::{
         date_calculator, occurrence_generator, recurrence_manager, rule_validator, scheduler,
@@ -348,10 +350,33 @@ mod tests {
         assert_eq!(rescheduled.due_date.as_deref(), Some("2026-12-20"));
         assert_eq!(rescheduled.occurrence_date.as_deref(), Some("2026-12-09"));
         assert!(rescheduled.is_recurrence_modified);
-        let regen_after_reschedule =
+        // Re-running generation over the already-covered window (2026-12-08 + 30d = 2027-01-07)
+        // must produce 0 duplicates and must not recreate the rescheduled 2026-12-09 occurrence.
+        let regen_same_window =
+            occurrence_generator::generate_due_occurrences(&db, Some("2026-12-08"), Some(30))
+                .expect("regen same window after reschedule");
+        assert_eq!(regen_same_window.occurrences_created, 0);
+
+        // Advancing `today` to 2026-12-09 with a 30-day rolling window extends the horizon to
+        // 2027-01-08 (creating strictly 1 tail occurrence) while preserving 2026-12-09 -> 2026-12-20.
+        let regen_next_day =
             occurrence_generator::generate_due_occurrences(&db, Some("2026-12-09"), Some(30))
-                .expect("regen after reschedule");
-        assert_eq!(regen_after_reschedule.occurrences_created, 0);
+                .expect("regen next day after reschedule");
+        assert_eq!(regen_next_day.occurrences_created, 1);
+        let tail_task = task_service::get_task(&db, &regen_next_day.created_task_ids[0])
+            .expect("fetch new rolling window tail task");
+        assert_eq!(tail_task.due_date.as_deref(), Some("2027-01-08"));
+        assert_ne!(tail_task.id, fourth_task_id);
+        let rescheduled_after_regen =
+            task_service::get_task(&db, &fourth_task_id).expect("rescheduled task intact");
+        assert_eq!(
+            rescheduled_after_regen.due_date.as_deref(),
+            Some("2026-12-20")
+        );
+        assert_eq!(
+            rescheduled_after_regen.occurrence_date.as_deref(),
+            Some("2026-12-09")
+        );
 
         // 6) ThisAndFuture split at 6th occurrence (2026-12-11)
         let sixth_task_id = created.created_tasks[5].id.clone();
@@ -451,5 +476,302 @@ mod tests {
         let fetched_null = recurrence_manager::get_recurrence_rule(&db, &created.rule.id)
             .expect("fetch rule with NULL days_of_week");
         assert!(fetched_null.days_of_week.is_empty());
+    }
+
+    #[test]
+    fn repeated_generation_and_reschedule_never_duplicate_same_window() {
+        let db = DatabaseState::initialize_in_memory().expect("in-memory db");
+        let mut input = base_create_input("Write tests", RecurrenceFrequency::Daily, "2026-12-06");
+        input.window_days = Some(10);
+        input.today_date = Some("2026-12-06".to_string());
+
+        let created = recurrence_manager::create_recurrence_rule(&db, input)
+            .expect("create daily rule");
+        let rule_id = created.rule.id.clone();
+        assert_eq!(created.created_tasks.len(), 11); // 2026-12-06 .. 2026-12-16
+
+        // Re-running twice for the same date/window creates 0 new occurrences.
+        for _ in 0..2 {
+            let pass =
+                occurrence_generator::generate_due_occurrences(&db, Some("2026-12-06"), Some(10))
+                    .expect("idempotent pass");
+            assert_eq!(pass.occurrences_created, 0);
+        }
+
+        // Reschedule 2026-12-08 -> 2026-12-25, preserving original occurrence_date.
+        let target_id = created.created_tasks[2].id.clone();
+        let rescheduled = recurrence_manager::reschedule_occurrence(
+            &db,
+            RescheduleOccurrenceInput {
+                task_id: target_id.clone(),
+                due_date: Some("2026-12-25".to_string()),
+                due_time: Some(None),
+            },
+        )
+        .expect("reschedule occurrence");
+        assert_eq!(rescheduled.due_date.as_deref(), Some("2026-12-25"));
+        assert_eq!(rescheduled.occurrence_date.as_deref(), Some("2026-12-08"));
+
+        // Same window still creates 0 occurrences.
+        let same_window =
+            occurrence_generator::generate_due_occurrences(&db, Some("2026-12-06"), Some(10))
+                .expect("same window after reschedule");
+        assert_eq!(same_window.occurrences_created, 0);
+
+        // Next day creates strictly 1 tail occurrence (2026-12-17) and preserves 2026-12-08 link.
+        let next_window =
+            occurrence_generator::generate_due_occurrences(&db, Some("2026-12-07"), Some(10))
+                .expect("next day window after reschedule");
+        assert_eq!(next_window.occurrences_created, 1);
+        let tail = task_service::get_task(&db, &next_window.created_task_ids[0]).expect("tail task");
+        assert_eq!(tail.due_date.as_deref(), Some("2026-12-17"));
+
+        let links = db
+            .with_connection(|conn| -> Result<Vec<TaskRecurrenceLink>, DatabaseError> {
+                Ok(recurrence_queries::select_links_for_rule(conn, &rule_id)?)
+            })
+            .expect("fetch links");
+        assert_eq!(links.len(), 12);
+        let link_dec8 = links
+            .iter()
+            .find(|l| l.occurrence_date == "2026-12-08")
+            .expect("2026-12-08 link present");
+        assert_eq!(link_dec8.task_id, target_id);
+        assert!(link_dec8.is_individually_modified);
+    }
+
+    #[test]
+    fn completed_and_skipped_occurrences_stay_absent_across_repeated_generation() {
+        let db = DatabaseState::initialize_in_memory().expect("in-memory db");
+        let mut input = base_create_input("Daily review", RecurrenceFrequency::Daily, "2026-12-06");
+        input.window_days = Some(7);
+        input.today_date = Some("2026-12-06".to_string());
+
+        let created = recurrence_manager::create_recurrence_rule(&db, input)
+            .expect("create daily review rule");
+        let rule_id = created.rule.id.clone();
+        assert_eq!(created.created_tasks.len(), 8); // 2026-12-06 .. 2026-12-13
+
+        let completed_id = created.created_tasks[0].id.clone(); // 2026-12-06
+        let skipped_id = created.created_tasks[1].id.clone(); // 2026-12-07
+
+        let completed =
+            recurrence_manager::complete_occurrence(&db, &completed_id, Some("2026-12-06"))
+                .expect("complete 2026-12-06");
+        assert_eq!(completed.status, TaskStatus::Completed);
+
+        recurrence_manager::skip_occurrence(&db, &skipped_id, Some("2026-12-06"))
+            .expect("skip 2026-12-07");
+
+        // Repeat generation on same and subsequent days; neither 2026-12-06 nor 2026-12-07 may reappear.
+        let p1 = occurrence_generator::generate_due_occurrences(&db, Some("2026-12-06"), Some(7))
+            .expect("pass 1");
+        assert_eq!(p1.occurrences_created, 0);
+
+        let p2 = occurrence_generator::generate_due_occurrences(&db, Some("2026-12-07"), Some(7))
+            .expect("pass 2");
+        assert_eq!(p2.occurrences_created, 1); // 2026-12-14
+
+        let p3 = occurrence_generator::generate_due_occurrences(&db, Some("2026-12-07"), Some(7))
+            .expect("pass 3");
+        assert_eq!(p3.occurrences_created, 0);
+
+        let series = scheduler::get_series_occurrences(&db, &rule_id, Some("2026-12-07"), Some(50), Some(0))
+            .expect("series occurrences");
+        assert_eq!(series.total_count, 9); // 2026-12-06 .. 2026-12-14 (unique dates)
+        assert_eq!(series.completed_count, 1);
+
+        let dec6_items: Vec<_> = series
+            .occurrences
+            .iter()
+            .filter(|o| o.scheduled_occurrence_date == "2026-12-06")
+            .collect();
+        assert_eq!(dec6_items.len(), 1);
+        assert_eq!(dec6_items[0].task_id, completed_id);
+        assert_eq!(dec6_items[0].status, "completed");
+
+        let dec7_items: Vec<_> = series
+            .occurrences
+            .iter()
+            .filter(|o| o.scheduled_occurrence_date == "2026-12-07")
+            .collect();
+        assert_eq!(dec7_items.len(), 1);
+        assert_eq!(dec7_items[0].task_id, skipped_id);
+        assert!(dec7_items[0].is_skipped);
+        assert_eq!(dec7_items[0].status, "skipped");
+
+        let trashed = task_service::get_deleted_tasks(&db).expect("trash");
+        assert!(trashed.iter().all(|t| t.id != skipped_id));
+    }
+
+    #[test]
+    fn scopes_and_unrelated_series_remain_isolated() {
+        let db = DatabaseState::initialize_in_memory().expect("in-memory db");
+
+        // Series A: 5 daily tasks (2026-12-06 .. 2026-12-10)
+        let mut input_a = base_create_input("Series A", RecurrenceFrequency::Daily, "2026-12-06");
+        input_a.end_condition = Some(EndCondition::AfterCount);
+        input_a.max_occurrences = Some(5);
+        let series_a = recurrence_manager::create_recurrence_rule(&db, input_a)
+            .expect("create series A");
+        let rule_a_id = series_a.rule.id.clone();
+        assert_eq!(series_a.created_tasks.len(), 5);
+
+        // Series B: 3 weekly Monday tasks (2026-12-07, 2026-12-14, 2026-12-21)
+        let mut input_b = base_create_input("Series B", RecurrenceFrequency::Weekly, "2026-12-07");
+        input_b.days_of_week = Some(vec![1]);
+        input_b.end_condition = Some(EndCondition::AfterCount);
+        input_b.max_occurrences = Some(3);
+        let series_b = recurrence_manager::create_recurrence_rule(&db, input_b)
+            .expect("create series B");
+        let rule_b_id = series_b.rule.id.clone();
+        assert_eq!(series_b.created_tasks.len(), 3);
+
+        // Complete A[0], edit A[1] with ThisOccurrence
+        let a0_id = series_a.created_tasks[0].id.clone();
+        let a1_id = series_a.created_tasks[1].id.clone();
+        let a2_id = series_a.created_tasks[2].id.clone();
+        let a3_id = series_a.created_tasks[3].id.clone();
+        let a4_id = series_a.created_tasks[4].id.clone();
+
+        recurrence_manager::complete_occurrence(&db, &a0_id, Some("2026-12-06"))
+            .expect("complete A[0]");
+        let edited_a1 = recurrence_manager::edit_occurrence(
+            &db,
+            EditOccurrenceInput {
+                task_id: a1_id.clone(),
+                scope: RecurrenceEditScope::ThisOccurrence,
+                title: Some("Series A One-Off".to_string()),
+                description: None,
+                priority: None,
+                due_date: None,
+                due_time: None,
+                estimated_duration: None,
+                is_favorite: None,
+                project_id: None,
+                section_id: None,
+                label_ids: None,
+                overwrite_modified: None,
+                today_date: Some("2026-12-06".to_string()),
+            },
+        )
+        .expect("edit A[1] ThisOccurrence");
+        assert_eq!(edited_a1.title, "Series A One-Off");
+        assert_eq!(
+            task_service::get_task(&db, &a2_id).expect("A[2]").title,
+            "Series A"
+        );
+
+        // Edit A[2] with ThisAndFuture -> splits into rule_a_id (Dec 6..7) + rule_a2_id (Dec 8..10)
+        let split_a2 = recurrence_manager::edit_occurrence(
+            &db,
+            EditOccurrenceInput {
+                task_id: a2_id.clone(),
+                scope: RecurrenceEditScope::ThisAndFuture,
+                title: Some("Series A Split".to_string()),
+                description: None,
+                priority: None,
+                due_date: None,
+                due_time: None,
+                estimated_duration: None,
+                is_favorite: None,
+                project_id: None,
+                section_id: None,
+                label_ids: None,
+                overwrite_modified: Some(false),
+                today_date: Some("2026-12-06".to_string()),
+            },
+        )
+        .expect("edit A[2] ThisAndFuture");
+        let rule_a2_id = split_a2
+            .recurrence_rule_id
+            .clone()
+            .expect("split rule id");
+        assert_ne!(rule_a2_id, rule_a_id);
+        assert_eq!(
+            task_service::get_task(&db, &a1_id).expect("A[1] preserved").title,
+            "Series A One-Off"
+        );
+        assert_eq!(
+            task_service::get_task(&db, &a3_id).expect("A[3] updated").title,
+            "Series A Split"
+        );
+        assert_eq!(
+            task_service::get_task(&db, &a4_id).expect("A[4] updated").title,
+            "Series A Split"
+        );
+
+        // Delete A[3] with ThisOccurrence -> only A[3] soft-deleted
+        recurrence_manager::delete_occurrence(
+            &db,
+            DeleteOccurrenceInput {
+                task_id: a3_id.clone(),
+                scope: RecurrenceEditScope::ThisOccurrence,
+            },
+        )
+        .expect("delete A[3] ThisOccurrence");
+        assert!(task_service::get_task(&db, &a3_id)
+            .expect("A[3] deleted")
+            .deleted_at
+            .is_some());
+        assert!(task_service::get_task(&db, &a4_id)
+            .expect("A[4] active")
+            .deleted_at
+            .is_none());
+
+        // Edit A[2] with EntireSeries -> updates A[2] and A[4], leaves A[0]/A[1]/Series B intact
+        recurrence_manager::edit_occurrence(
+            &db,
+            EditOccurrenceInput {
+                task_id: a2_id.clone(),
+                scope: RecurrenceEditScope::EntireSeries,
+                title: Some("Series A2 Final".to_string()),
+                description: None,
+                priority: Some(1),
+                due_date: None,
+                due_time: None,
+                estimated_duration: None,
+                is_favorite: None,
+                project_id: None,
+                section_id: None,
+                label_ids: None,
+                overwrite_modified: Some(true),
+                today_date: Some("2026-12-06".to_string()),
+            },
+        )
+        .expect("edit A[2] EntireSeries");
+        assert_eq!(
+            task_service::get_task(&db, &a2_id).expect("A[2]").title,
+            "Series A2 Final"
+        );
+        assert_eq!(
+            task_service::get_task(&db, &a4_id).expect("A[4]").title,
+            "Series A2 Final"
+        );
+        assert_eq!(
+            task_service::get_task(&db, &a0_id).expect("A[0]").title,
+            "Series A"
+        );
+
+        // Delete EntireSeries on rule_a2_id -> Series B stays completely intact and active
+        recurrence_manager::delete_occurrence(
+            &db,
+            DeleteOccurrenceInput {
+                task_id: a2_id,
+                scope: RecurrenceEditScope::EntireSeries,
+            },
+        )
+        .expect("delete rule_a2 EntireSeries");
+
+        let rule_b = recurrence_manager::get_recurrence_rule(&db, &rule_b_id).expect("rule B");
+        assert_eq!(rule_b.title_template, "Series B");
+        assert_eq!(rule_b.status, RecurrenceStatus::Active);
+        assert!(rule_b.is_active);
+        for task_b in &series_b.created_tasks {
+            let persisted_b = task_service::get_task(&db, &task_b.id).expect("task B");
+            assert_eq!(persisted_b.title, "Series B");
+            assert_eq!(persisted_b.status, TaskStatus::Todo);
+            assert!(persisted_b.deleted_at.is_none());
+        }
     }
 }
