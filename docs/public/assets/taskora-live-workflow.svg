@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 430" width="1120" height="430" role="img" aria-label="Taskora Live Request and Data Flow Diagram">
+  <defs>
+    <linearGradient id="bgFlow" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1120" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </linearGradient>
+    <marker id="arrBlue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M 0 0 L 8 4 L 0 8 z" fill="#38BDF8" />
+    </marker>
+    <marker id="arrGreen" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M 0 0 L 8 4 L 0 8 z" fill="#34D399" />
+    </marker>
+    <marker id="arrAmber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M 0 0 L 8 4 L 0 8 z" fill="#FBBF24" />
+    </marker>
+    <marker id="arrViolet" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M 0 0 L 8 4 L 0 8 z" fill="#A78BFA" />
+    </marker>
+  </defs>
+
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .wire { stroke-dasharray: 7 7; animation: march 1.4s linear infinite; }
+    .wire-slow { stroke-dasharray: 6 6; animation: march 2.2s linear infinite; }
+    @keyframes march { to { stroke-dashoffset: -28; } }
+    .live-dot { animation: blink 1.6s ease-in-out infinite; }
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  </style>
+
+  <!-- Canvas -->
+  <rect width="1120" height="430" rx="18" fill="url(#bgFlow)" stroke="#334155" stroke-width="1.2" />
+
+  <!-- Title Bar -->
+  <text x="36" y="40" class="sans" font-size="21" font-weight="800" fill="#F8FAFC">Live Task Lifecycle &amp; Data Flow</text>
+  <text x="36" y="61" class="sans" font-size="12.5" fill="#94A3B8">Real-time path from natural-language input through Rust services into SQLite WAL, OS notifications, and React 19 UI</text>
+
+  <!-- Live Indicator Badge -->
+  <rect x="974" y="24" width="110" height="26" rx="13" fill="#052E16" stroke="#10B981" stroke-width="1" />
+  <circle cx="991" cy="37" r="4" fill="#34D399" class="live-dot" />
+  <text x="1003" y="41" class="mono" font-size="10.5" font-weight="700" fill="#6EE7B7">LIVE FLOW</text>
+
+  <!-- MAIN FLOW NODES (Y = 104, Height = 104) -->
+
+  <!-- Node 1: User Input -->
+  <g transform="translate(36, 106)">
+    <rect width="176" height="106" rx="12" fill="#111C32" stroke="#38BDF8" stroke-width="1.4" />
+    <text x="14" y="24" class="mono" font-size="10" font-weight="700" fill="#38BDF8">01  •  QUICK ADD</text>
+    <text x="14" y="44" class="sans" font-size="13" font-weight="700" fill="#F8FAFC">User Input (Ctrl+N)</text>
+    <rect x="12" y="56" width="152" height="36" rx="6" fill="#090F1D" stroke="#334155" />
+    <text x="20" y="72" class="mono" font-size="9" fill="#E2E8F0">"Study Java every day</text>
+    <text x="20" y="85" class="mono" font-size="9" fill="#7DD3FC"> 9am p1 #Backend"</text>
+  </g>
+
+  <!-- Node 2: NL Parser -->
+  <g transform="translate(254, 106)">
+    <rect width="176" height="106" rx="12" fill="#151933" stroke="#818CF8" stroke-width="1.4" />
+    <text x="14" y="24" class="mono" font-size="10" font-weight="700" fill="#A5B4FC">02  •  OFFLINE PARSER</text>
+    <text x="14" y="44" class="sans" font-size="13" font-weight="700" fill="#F8FAFC">Token Extraction</text>
+    <text x="14" y="64" class="mono" font-size="9.5" fill="#CBD5E1">title: Study Java</text>
+    <text x="14" y="79" class="mono" font-size="9.5" fill="#CBD5E1">rule:  daily @ 09:00</text>
+    <text x="14" y="94" class="mono" font-size="9.5" fill="#FBBF24">prio:  P1  •  #Backend</text>
+  </g>
+
+  <!-- Node 3: Tauri IPC -->
+  <g transform="translate(472, 106)">
+    <rect width="176" height="106" rx="12" fill="#1A1633" stroke="#A78BFA" stroke-width="1.4" />
+    <text x="14" y="24" class="mono" font-size="10" font-weight="700" fill="#C4B5FD">03  •  TAURI v2 IPC</text>
+    <text x="14" y="44" class="sans" font-size="13" font-weight="700" fill="#F8FAFC">Typed Command Call</text>
+    <text x="14" y="66" class="mono" font-size="9.5" fill="#DDD6FE">invoke()</text>
+    <text x="14" y="81" class="mono" font-size="9.2" fill="#94A3B8">create_recurrence_rule</text>
+    <text x="14" y="96" class="mono" font-size="9.2" fill="#94A3B8">JSON DTO → Rust</text>
+  </g>
+
+  <!-- Node 4: Rust Transaction Engine -->
+  <g transform="translate(690, 106)">
+    <rect width="176" height="106" rx="12" fill="#1F1622" stroke="#FB923C" stroke-width="1.4" />
+    <text x="14" y="24" class="mono" font-size="10" font-weight="700" fill="#FDBA74">04  •  RUST SERVICE</text>
+    <text x="14" y="44" class="sans" font-size="13" font-weight="700" fill="#F8FAFC">Validate &amp; Commit</text>
+    <text x="14" y="64" class="mono" font-size="9.5" fill="#CBD5E1">BEGIN TRANSACTION</text>
+    <text x="14" y="79" class="mono" font-size="9.5" fill="#CBD5E1">30-day rolling gen</text>
+    <text x="14" y="94" class="mono" font-size="9.5" fill="#86EFAC">COMMIT (atomic)</text>
+  </g>
+
+  <!-- Node 5: SQLite WAL -->
+  <g transform="translate(908, 106)">
+    <rect width="176" height="106" rx="12" fill="#0B221F" stroke="#10B981" stroke-width="1.5" />
+    <text x="14" y="24" class="mono" font-size="10" font-weight="700" fill="#6EE7B7">05  •  SQLITE WAL</text>
+    <text x="14" y="44" class="sans" font-size="13" font-weight="700" fill="#F8FAFC">taskora.db (v10)</text>
+    <text x="14" y="64" class="mono" font-size="9.5" fill="#A7F3D0">tasks • task_recurrence</text>
+    <text x="14" y="79" class="mono" font-size="9.5" fill="#A7F3D0">reminders • activity</text>
+    <text x="14" y="94" class="mono" font-size="9.5" fill="#6EE7B7">tasks_fts trigger sync</text>
+  </g>
+
+  <!-- Animated Horizontal Connectors -->
+  <path id="c1" d="M 212 159 L 254 159" stroke="#38BDF8" stroke-width="2" class="wire" marker-end="url(#arrBlue)" />
+  <path id="c2" d="M 430 159 L 472 159" stroke="#818CF8" stroke-width="2" class="wire" marker-end="url(#arrViolet)" />
+  <path id="c3" d="M 648 159 L 690 159" stroke="#A78BFA" stroke-width="2" class="wire" marker-end="url(#arrViolet)" />
+  <path id="c4" d="M 866 159 L 908 159" stroke="#34D399" stroke-width="2" class="wire" marker-end="url(#arrGreen)" />
+
+  <!-- Glowing Moving Packets along Top Pipeline -->
+  <circle r="5" fill="#38BDF8">
+    <animateMotion dur="5s" repeatCount="indefinite" path="M 212 159 L 908 159" />
+  </circle>
+  <circle r="3.5" fill="#A7F3D0" opacity="0.9">
+    <animateMotion dur="5s" begin="2.5s" repeatCount="indefinite" path="M 212 159 L 908 159" />
+  </circle>
+
+  <!-- DOWNWARD BRANCHING PATHS FROM SQLITE (x=996, y=212) -->
+  <path id="branchA" d="M 996 212 L 996 266 L 866 266" fill="none" stroke="#FBBF24" stroke-width="2" class="wire-slow" marker-end="url(#arrAmber)" />
+  <path id="branchB" d="M 996 212 L 996 348 L 540 348 L 540 322" fill="none" stroke="#34D399" stroke-width="2" class="wire-slow" marker-end="url(#arrGreen)" />
+
+  <circle r="4.5" fill="#FBBF24">
+    <animateMotion dur="3.6s" repeatCount="indefinite" path="M 996 212 L 996 266 L 866 266" />
+  </circle>
+  <circle r="4.5" fill="#34D399">
+    <animateMotion dur="4.8s" begin="0.8s" repeatCount="indefinite" path="M 996 212 L 996 348 L 540 348 L 540 322" />
+  </circle>
+
+  <!-- BOTTOM ROW: REACTIVE OUTPUTS -->
+
+  <!-- Branch A Box: Reminders & OS Tray -->
+  <g transform="translate(612, 238)">
+    <rect width="252" height="74" rx="12" fill="#211A0E" stroke="#F59E0B" stroke-width="1.3" />
+    <text x="14" y="23" class="mono" font-size="10" font-weight="700" fill="#FCD34D">ASYNC  •  30s TOKIO SCHEDULER</text>
+    <text x="14" y="42" class="sans" font-size="12.5" font-weight="700" fill="#F8FAFC">Native Notifications &amp; Tray</text>
+    <text x="14" y="59" class="mono" font-size="9.5" fill="#FDE68A">libnotify / WinRT • Quiet hours • Snooze</text>
+  </g>
+
+  <!-- Branch B Box: UI Hydration & Undo -->
+  <g transform="translate(290, 238)">
+    <rect width="286" height="82" rx="12" fill="#0E202B" stroke="#22D3EE" stroke-width="1.3" />
+    <text x="14" y="23" class="mono" font-size="10" font-weight="700" fill="#67E8F9">REACTIVE  •  UI &amp; HISTORY SYNC</text>
+    <text x="14" y="42" class="sans" font-size="12.5" font-weight="700" fill="#F8FAFC">Live React 19 Workspace</text>
+    <text x="14" y="59" class="mono" font-size="9.5" fill="#CBD5E1">Today / Upcoming / Board / Calendar</text>
+    <text x="14" y="73" class="mono" font-size="9.5" fill="#94A3B8">Zustand stores • 50-step Undo/Redo</text>
+  </g>
+
+  <!-- Branch C: Analytics / Backup Side Note -->
+  <g transform="translate(36, 238)">
+    <rect width="222" height="82" rx="12" fill="#13192B" stroke="#64748B" stroke-width="1.2" />
+    <text x="14" y="23" class="mono" font-size="10" font-weight="700" fill="#94A3B8">BACKGROUND  •  LOCAL SAFETY</text>
+    <text x="14" y="42" class="sans" font-size="12.5" font-weight="700" fill="#F8FAFC">Backups &amp; Clean Exit</text>
+    <text x="14" y="59" class="mono" font-size="9.5" fill="#CBD5E1">Argon2id + AES-256-GCM .zip</text>
+    <text x="14" y="73" class="mono" font-size="9.5" fill="#94A3B8">WAL checkpoint(TRUNCATE)</text>
+  </g>
+
+  <!-- Subtle loop return from UI back to Quick Add -->
+  <path d="M 290 279 L 274 279 L 274 226 L 124 226 L 124 212" fill="none" stroke="#22D3EE" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#arrBlue)" />
+  <text x="198" y="222" class="mono" font-size="9" fill="#67E8F9" text-anchor="middle">next user action</text>
+
+  <!-- Footer Note -->
+  <text x="36" y="394" class="mono" font-size="10.5" fill="#64748B">
+    Zero network requests • All parsing, recurrence math, FTS5 search, streaks, and encryption execute 100% locally in Rust
+  </text>
+  <text x="1084" y="394" class="mono" font-size="10.5" fill="#475569" text-anchor="end">
+    docs/assets/taskora-live-workflow.svg
+  </text>
+</svg>

@@ -26,6 +26,23 @@ Built for **Ubuntu Linux** and **Windows 10 / 11** with Tauri v2, Rust, React 19
   <img src="https://img.shields.io/badge/CI%2FCD-GitHub%20Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white" alt="GitHub Actions CI/CD" />
 </p>
 
+<p>
+  <a href="https://aditya-karippadath-udai.github.io/Taskora/">
+    <img src="https://img.shields.io/badge/Documentation-Read%20the%20Docs-2563EB?style=for-the-badge&logo=vitepress&logoColor=white" alt="Taskora Documentation" />
+  </a>
+</p>
+
+<p>
+  <strong>📚 Documentation:</strong>
+  <a href="https://aditya-karippadath-udai.github.io/Taskora/">aditya-karippadath-udai.github.io/Taskora</a>
+  &nbsp;•&nbsp;
+  <a href="https://aditya-karippadath-udai.github.io/Taskora/getting-started/installation">Installation</a>
+  &nbsp;•&nbsp;
+  <a href="https://aditya-karippadath-udai.github.io/Taskora/features/tasks">Features</a>
+  &nbsp;•&nbsp;
+  <a href="https://aditya-karippadath-udai.github.io/Taskora/development/architecture">Architecture</a>
+</p>
+
 </div>
 
 ---
@@ -343,6 +360,9 @@ The repository includes [`.github/workflows/build-release.yml`](.github/workflow
 | `npm run tauri build -- --bundles nsis`     | Build Windows `.exe` NSIS installer                                               |
 | `cd src-tauri && cargo check --all-targets` | Check Rust backend compilation                                                    |
 | `cd src-tauri && cargo test`                | Run Rust unit & SQLite integration tests                                          |
+| `npm run docs:dev`                          | Start VitePress documentation dev server with hot reload                          |
+| `npm run docs:build`                        | Build static documentation site into `docs/.vitepress/dist/`                      |
+| `npm run docs:preview`                      | Preview the built documentation site locally                                      |
 
 ---
 
