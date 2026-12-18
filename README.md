@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="./docs/assets/taskora-hero-live.svg" alt="Taskora — Local-First Offline Desktop Task & Productivity Workspace" width="100%" />
+
 # Taskora
 
 **Local-First, Offline Desktop Task & Productivity Workspace**
@@ -31,6 +33,7 @@ Built for **Ubuntu Linux** and **Windows 10 / 11** with Tauri v2, Rust, React 19
 ## Table of Contents
 
 - [Overview & Features](#overview--features)
+- [Architecture & How It Works](#architecture--how-it-works)
 - [Tech Stack & Repository Layout](#tech-stack--repository-layout)
 - [Prerequisites](#prerequisites)
   - [Ubuntu Linux (22.04 / 24.04+)](#ubuntu-linux-2204--2404)
@@ -65,12 +68,39 @@ Taskora is a standalone, offline-only desktop task management application inspir
 
 ---
 
+## Architecture & How It Works
+
+### Layered System Architecture (Static SVG)
+
+<p align="center">
+  <img src="./docs/assets/taskora-architecture.svg" alt="Taskora Layered System Architecture" width="100%" />
+</p>
+
+### Live Task Lifecycle & Data Flow (Animated SVG)
+
+Follows a real task from natural-language Quick Add (`Ctrl+N`) through offline Rust parsing, typed Tauri v2 IPC, atomic SQLite WAL transactions, FTS5 trigger sync, the 30-second Tokio reminder scheduler, and reactive React 19 UI updates:
+
+<p align="center">
+  <img src="./docs/assets/taskora-live-workflow.svg" alt="Taskora Live Task Lifecycle and Data Flow" width="100%" />
+</p>
+
+### Live Recurrence 30-Day Rolling Horizon (Animated SVG)
+
+Every recurring occurrence is stored as an independent task row keyed by `UNIQUE(recurrence_rule_id, occurrence_date)`. Completed and skipped dates remain persisted so repeated generation passes never duplicate or recreate them:
+
+<p align="center">
+  <img src="./docs/assets/taskora-recurrence-flow.svg" alt="Taskora Recurrence 30-Day Rolling Horizon Lifecycle" width="100%" />
+</p>
+
+---
+
 ## Tech Stack & Repository Layout
 
 ```text
 taskora/
 ├── .github/workflows/
 │   └── build-release.yml          # GitHub Actions CI/CD for Linux (.deb), Windows (.exe) & Releases
+├── docs/assets/                   # Static & live animated SVG architecture / workflow diagrams
 ├── src/                           # React 19 + TypeScript + Tailwind CSS v4 + Zustand frontend
 │   ├── app/                       # Router (lazy-loaded secondary routes) & providers
 │   ├── components/                # Layout (AppShell, Sidebar, TopBar, CommandPalette) & UI primitives
@@ -263,6 +293,10 @@ Run these commands from the repository root in **PowerShell** on **Windows 10 / 
 ## Automated CI/CD & GitHub Releases
 
 The repository includes [`.github/workflows/build-release.yml`](.github/workflows/build-release.yml), which builds and verifies Taskora automatically on GitHub-hosted `ubuntu-22.04` and `windows-latest` runners:
+
+<p align="center">
+  <img src="./docs/assets/taskora-cicd-pipeline.svg" alt="Taskora GitHub Actions CI/CD Build and Release Pipeline" width="100%" />
+</p>
 
 - **Triggers:**
   - Every `push` to any branch (validates + uploads `.deb` and `.exe` artifacts; does **not** create a release).
